@@ -27,6 +27,17 @@ type Config struct {
 	DB               DB
 	Search           Search
 	Chat             Chat
+	Grading          Grading
+}
+
+// Grading 是作业批改相关配置。
+type Grading struct {
+	// PassScore 是判错阈值：AI 分或教师分低于它的提交进入错题。
+	PassScore int
+	// ContextTopK 是批改与讲解时检索本班切片的数量。
+	ContextTopK int
+	// AnswerMaxChars 是学生作文字符数上限。
+	AnswerMaxChars int
 }
 
 // Search 是知识库检索相关配置。
@@ -120,6 +131,12 @@ func Load() (Config, error) {
 		APIKey:  strings.TrimSpace(os.Getenv("CHAT_API_KEY")),
 		Model:   envDefault("CHAT_MODEL", "deepseek-chat"),
 		Timeout: envDurationMs("CHAT_TIMEOUT_MS", 20*time.Second),
+	}
+
+	cfg.Grading = Grading{
+		PassScore:      envPositive("GRADING_PASS_SCORE", 60),
+		ContextTopK:    envPositive("GRADING_CTX_TOP_K", 3),
+		AnswerMaxChars: envPositive("ANSWER_MAX_CHARS", 4000),
 	}
 
 	cfg.SessionTTL = envDuration("SESSION_TTL_HOURS", 8*time.Hour)

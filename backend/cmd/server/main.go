@@ -5,7 +5,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,10 +16,13 @@ import (
 	"time"
 
 	"campusclaw/backend/internal/answer"
+	"campusclaw/backend/internal/assignments"
+	"campusclaw/backend/internal/audit"
 	"campusclaw/backend/internal/auth"
 	"campusclaw/backend/internal/chat"
 	"campusclaw/backend/internal/config"
 	"campusclaw/backend/internal/db"
+	"campusclaw/backend/internal/jobs"
 	"campusclaw/backend/internal/kb"
 	"campusclaw/backend/internal/llm"
 	"campusclaw/backend/internal/materials"
@@ -106,6 +111,37 @@ func run() error {
 		MinScore: cfg.Search.MinScore,
 	}
 
+	auditRecorder := audit.Recorder{DB: pool}
+	jobQueue := &jobs.Queue{DB: pool}
+	assignmentService := &assignments.Service{
+		DB:          pool,
+		Platform:    platform.NewStore(pool),
+		Search:      searchService,
+		LLM:         llm.New(cfg.Chat.BaseURL, cfg.Chat.APIKey, cfg.Chat.Timeout),
+		Queue:       jobQueue,
+		Audit:       auditRecorder,
+		Model:       cfg.Chat.Model,
+		PassScore:   cfg.Grading.PassScore,
+		ContextTopK: cfg.Grading.ContextTopK,
+	}
+
+	// 迭代 5：数据库队列消费者。进程内单消费者循环；SKIP LOCKED 已保证将来多进程共存安全。
+	worker := &jobs.Worker{
+		Queue: jobQueue,
+		Handlers: map[string]jobs.Handler{
+			"grading": func(ctx context.Context, payload json.RawMessage) error {
+				var p jobs.GradingPayload
+				if err := json.Unmarshal(payload, &p); err != nil {
+					return jobs.TerminalError{Err: fmt.Errorf("解析任务载荷失败: %w", err)}
+				}
+				return assignmentService.GradeSubmission(ctx, p)
+			},
+		},
+		MaxAttempts:  3,
+		PollInterval: 500 * time.Millisecond,
+	}
+	go worker.Run(ctx)
+
 	api := server.New(server.Deps{
 		Config:   cfg,
 		DB:       pool,
@@ -117,6 +153,7 @@ func run() error {
 			Store:          materials.NewStore(pool).WithIndexer(indexer),
 			UploadDir:      cfg.UploadDir,
 			MaxUploadBytes: cfg.MaxUploadBytes,
+			Audit:          auditRecorder,
 		},
 		Answer:   &answer.Service{Search: searchService, Chat: chatClient},
 		Search:   searchService,
@@ -126,6 +163,9 @@ func run() error {
 			Search:   searchService,
 			LLM:      llm.New(cfg.Chat.BaseURL, cfg.Chat.APIKey, cfg.Chat.Timeout),
 		},
+		Assignments: assignmentService,
+		Queue:       jobQueue,
+		Audit:       auditRecorder,
 	})
 
 	srv := &http.Server{

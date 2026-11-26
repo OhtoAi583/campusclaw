@@ -7,16 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"campusclaw/backend/internal/answer"
+	"campusclaw/backend/internal/assignments"
+	"campusclaw/backend/internal/audit"
 	"campusclaw/backend/internal/auth"
 	"campusclaw/backend/internal/chat"
 	"campusclaw/backend/internal/config"
 	"campusclaw/backend/internal/httpx"
+	"campusclaw/backend/internal/jobs"
 	"campusclaw/backend/internal/materials"
 	"campusclaw/backend/internal/platform"
 	"campusclaw/backend/internal/search"
@@ -24,17 +26,20 @@ import (
 
 // Deps 是服务器需要的外部依赖。
 type Deps struct {
-	Config    config.Config
-	DB        *sql.DB
-	Sessions  *auth.SessionStore
-	Tokens    *auth.TokenService
-	Hasher    *auth.Hasher
-	Limiter   *auth.Limiter
-	Materials *materials.Handler
-	Search    *search.Service
-	Answer    *answer.Service
-	Platform  *platform.Store
-	Chat      *chat.Service
+	Config      config.Config
+	DB          *sql.DB
+	Sessions    *auth.SessionStore
+	Tokens      *auth.TokenService
+	Hasher      *auth.Hasher
+	Limiter     *auth.Limiter
+	Materials   *materials.Handler
+	Search      *search.Service
+	Answer      *answer.Service
+	Platform    *platform.Store
+	Chat        *chat.Service
+	Assignments *assignments.Service
+	Queue       *jobs.Queue
+	Audit       audit.Recorder
 }
 
 type server struct {
@@ -79,9 +84,38 @@ func New(deps Deps) http.Handler {
 		httpx.RequireRole("teacher", http.HandlerFunc(s.uploadSkill)), deps.Sessions, deps.Tokens))
 	mux.Handle("GET /api/mcp/servers", httpx.RequireAuth(http.HandlerFunc(s.listMCPServers), deps.Sessions, deps.Tokens))
 	mux.Handle("GET /api/mcp/servers/{id}/tools", httpx.RequireAuth(http.HandlerFunc(s.mcpTools), deps.Sessions, deps.Tokens))
+
+	// 助手配置编辑（迭代 6，仅教师）：模板正文、应用参数、技能启停；全部写审计。
+	mux.Handle("PATCH /api/templates/{id}", httpx.RequireAuth(
+		httpx.RequireRole("teacher", http.HandlerFunc(s.updateTemplate)), deps.Sessions, deps.Tokens))
+	mux.Handle("PATCH /api/apps/{id}", httpx.RequireAuth(
+		httpx.RequireRole("teacher", http.HandlerFunc(s.updateApp)), deps.Sessions, deps.Tokens))
+	mux.Handle("POST /api/skills/{id}/{action}", httpx.RequireAuth(
+		httpx.RequireRole("teacher", http.HandlerFunc(s.toggleSkill)), deps.Sessions, deps.Tokens))
 	mux.Handle("POST /api/chat", httpx.RequireAuth(http.HandlerFunc(s.chatHandler), deps.Sessions, deps.Tokens))
+	mux.Handle("POST /api/chat/stream", httpx.RequireAuth(http.HandlerFunc(s.chatStreamHandler), deps.Sessions, deps.Tokens))
 	mux.Handle("GET /api/llm-calls", httpx.RequireAuth(http.HandlerFunc(s.listLLMCalls), deps.Sessions, deps.Tokens))
 	mux.Handle("GET /api/llm-calls/{id}", httpx.RequireAuth(http.HandlerFunc(s.getLLMCall), deps.Sessions, deps.Tokens))
+
+	// ---- 作业主线（迭代 4）----
+	mux.Handle("POST /api/assignments", httpx.RequireAuth(
+		httpx.RequireRole("teacher", http.HandlerFunc(s.createAssignment)), deps.Sessions, deps.Tokens))
+	mux.Handle("GET /api/assignments", httpx.RequireAuth(http.HandlerFunc(s.listAssignments), deps.Sessions, deps.Tokens))
+	mux.Handle("POST /api/assignments/{id}/submit", httpx.RequireAuth(
+		httpx.RequireRole("student", http.HandlerFunc(s.submitAssignment)), deps.Sessions, deps.Tokens))
+	mux.Handle("GET /api/assignments/{id}/submissions/me", httpx.RequireAuth(
+		httpx.RequireRole("student", http.HandlerFunc(s.getMySubmission)), deps.Sessions, deps.Tokens))
+	mux.Handle("GET /api/assignments/{id}/submissions", httpx.RequireAuth(
+		httpx.RequireRole("teacher", http.HandlerFunc(s.listSubmissions)), deps.Sessions, deps.Tokens))
+	mux.Handle("GET /api/submissions/{id}", httpx.RequireAuth(http.HandlerFunc(s.getSubmission), deps.Sessions, deps.Tokens))
+	mux.Handle("POST /api/submissions/{id}/grade", httpx.RequireAuth(
+		httpx.RequireRole("teacher", http.HandlerFunc(s.gradeSubmission)), deps.Sessions, deps.Tokens))
+	mux.Handle("POST /api/submissions/{id}/explain", httpx.RequireAuth(http.HandlerFunc(s.explainSubmission), deps.Sessions, deps.Tokens))
+
+	// ---- 异步任务与审计（迭代 5）----
+	mux.Handle("GET /api/jobs/{id}", httpx.RequireAuth(http.HandlerFunc(s.getJob), deps.Sessions, deps.Tokens))
+	mux.Handle("GET /api/audit", httpx.RequireAuth(
+		httpx.RequireRole("teacher", http.HandlerFunc(s.listAudit)), deps.Sessions, deps.Tokens))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "not_found")
@@ -147,10 +181,10 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !found || !allowed:
 		s.deps.Hasher.VerifyDummy(req.Password)
-		s.failLogin(w, key)
+		s.failLogin(w, r, key)
 		return
 	case s.deps.Hasher.Verify(hash, req.Password) != nil:
-		s.failLogin(w, key)
+		s.failLogin(w, r, key)
 		return
 	}
 
@@ -177,13 +211,20 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		httpx.PermanentFailure(w)
 		return
 	}
+	s.deps.Audit.RecordFor(r.Context(), session, "login.ok", "session", audit.ResultOK, clientIP(r), nil)
 	slog.Info("登录成功", "username", session.Username, "role", session.Role, "class_id", session.ClassID)
 	httpx.JSON(w, http.StatusOK, toIdentity(session))
 }
 
 // failLogin 记录一次失败并返回统一文案；锁定期也走同一条路径。
-func (s *server) failLogin(w http.ResponseWriter, key string) {
+func (s *server) failLogin(w http.ResponseWriter, r *http.Request, key string) {
 	s.deps.Limiter.Fail(key)
+	username, _, _ := strings.Cut(key, "|")
+	s.deps.Audit.Record(r.Context(), audit.Entry{
+		Role: "unknown", Action: "login.fail", Resource: "session",
+		Result: audit.ResultDenied, IP: clientIP(r),
+		Detail: map[string]string{"username": username},
+	})
 	httpx.Fail(w, http.StatusUnauthorized, "invalid_credentials")
 }
 
@@ -235,7 +276,7 @@ func (s *server) tokenLogin(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		s.deps.Hasher.VerifyDummy(req.Password)
-		s.failLogin(w, key)
+		s.failLogin(w, r, key)
 		return
 	case err != nil:
 		slog.Error("查询用户失败", "error", err)
@@ -243,10 +284,10 @@ func (s *server) tokenLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	case !allowed:
 		s.deps.Hasher.VerifyDummy(req.Password)
-		s.failLogin(w, key)
+		s.failLogin(w, r, key)
 		return
 	case s.deps.Hasher.Verify(hash, req.Password) != nil:
-		s.failLogin(w, key)
+		s.failLogin(w, r, key)
 		return
 	}
 	s.deps.Limiter.Reset(key)
@@ -346,12 +387,14 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 type searchRequest struct {
 	Query string `json:"query"`
 	TopK  int    `json:"top_k"`
+	Mode  string `json:"mode"` // keyword | vector | hybrid；省略按 hybrid（design D5）
 }
 
 type searchResponse struct {
 	Query   string          `json:"query"`
 	ClassID int64           `json:"class_id"`
 	Count   int             `json:"count"`
+	Mode    string          `json:"mode"`
 	Items   []search.Result `json:"items"`
 }
 
@@ -374,9 +417,13 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	started := time.Now()
-	items, candidates, err := s.deps.Search.Search(ctx, session.ClassID, req.Query, req.TopK)
+	mode := strings.TrimSpace(req.Mode)
+	if mode == "" {
+		mode = search.ModeHybrid
+	}
+	items, candidates, err := s.deps.Search.SearchMode(ctx, session.ClassID, req.Query, req.TopK, mode)
 	switch {
-	case errors.Is(err, search.ErrInvalidQuery):
+	case errors.Is(err, search.ErrInvalidQuery) || errors.Is(err, search.ErrInvalidMode):
 		httpx.Fail(w, http.StatusBadRequest, "invalid_query")
 		return
 	case errors.Is(err, context.DeadlineExceeded):
@@ -394,6 +441,7 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 	slog.Info("检索",
 		"user_id", session.UserID,
 		"class_id", session.ClassID,
+		"mode", mode,
 		"query_chars", len([]rune(strings.TrimSpace(req.Query))),
 		"candidates", candidates,
 		"results", len(items),
@@ -407,6 +455,7 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 		Query:   strings.TrimSpace(req.Query),
 		ClassID: session.ClassID,
 		Count:   len(items),
+		Mode:    mode,
 		Items:   items,
 	})
 }
@@ -421,20 +470,7 @@ func toIdentity(session auth.Session) identityResponse {
 	}
 }
 
-// clientIP 取真实客户端 IP 用于限流键。生产链路里 Nginx 会带上 X-Real-IP。
+// clientIP 取真实客户端 IP 用于限流键与审计（实现已上提到 httpx，本包保留薄封装）。
 func clientIP(r *http.Request) string {
-	if v := strings.TrimSpace(r.Header.Get("X-Real-IP")); v != "" {
-		return v
-	}
-	if v := r.Header.Get("X-Forwarded-For"); v != "" {
-		if idx := strings.Index(v, ","); idx > 0 {
-			return strings.TrimSpace(v[:idx])
-		}
-		return strings.TrimSpace(v)
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
+	return httpx.ClientIP(r)
 }

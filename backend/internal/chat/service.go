@@ -1,5 +1,6 @@
 // Package chat 负责一次"应用对话"的编排：
 // 解析应用 → 渲染提示词模板 → 检索本班知识库 → 注入技能 → 挂载 MCP 工具 → 调用模型（含工具循环）→ 落库取证。
+// Ask 一次性返回；AskStream 以 SSE 逐增量输出（迭代 4，见 change add-assignment-grading 的 design D4）。
 package chat
 
 import (
@@ -56,6 +57,9 @@ type Meta struct {
 	LLMCalls      []int64  `json:"llm_call_ids"`
 	ToolRounds    int      `json:"tool_rounds"`
 	LatencyMS     int64    `json:"latency_ms"`
+	// FinalStreamed 标记最终答案是否真的逐 token 推送；
+	// 带 MCP 工具的应用会退回一次性下发（design D4 的妥协点）。
+	FinalStreamed bool `json:"final_streamed"`
 }
 
 // Result 是一次对话的结果。
@@ -64,6 +68,12 @@ type Result struct {
 	Citations      []Citation `json:"citations"`
 	ConversationID string     `json:"conversation_id"`
 	Meta           Meta       `json:"meta"`
+}
+
+// SSEEvent 是流式会话的一帧。
+type SSEEvent struct {
+	Event string `json:"-"`
+	Data  any    `json:"-"`
 }
 
 type mcpSession struct {
@@ -78,12 +88,46 @@ type Service struct {
 	LLM      *llm.Client
 }
 
-// Ask 执行一次应用对话。
-func (s *Service) Ask(ctx context.Context, appID string, classID, userID int64, classSlug, question, conversationID string) (Result, error) {
-	started := time.Now()
+// prepared 是 Ask 与 AskStream 共享的前置编排结果。
+type prepared struct {
+	app         platform.App
+	messages    []llm.Message
+	hits        []search.Result
+	totalChunks int
+	contextText string
+	citations   []Citation
+	skillIDs    []string
+	skillChars  int
+	sessions    []mcpSession
+	tools       []llm.Tool
+	toolOwner   map[string]string
+	toolNames   []string
+}
+
+// closeSessions 关闭编排期间打开的 MCP stdio 会话。
+func (p *prepared) closeSessions() {
+	for _, sess := range p.sessions {
+		sess.conn.Close()
+	}
+}
+
+// meta 汇总准备阶段的计量字段（LLMCalls / ToolRounds / LatencyMS 由调用方补）。
+func (p *prepared) meta() Meta {
+	return Meta{
+		AppID: p.app.ID, AppName: p.app.Name, Model: p.app.Model,
+		Temperature: p.app.Temperature, MaxTokens: p.app.MaxTokens,
+		TemplateID: p.app.Template.ID, TemplateUsed: true,
+		KBEnabled: p.app.KBEnabled, KBChunks: len(p.hits), KBChars: len([]rune(p.contextText)),
+		KBTotalChunks: p.totalChunks,
+		SkillIDs:      p.skillIDs, SkillChars: p.skillChars, ToolNames: p.toolNames,
+	}
+}
+
+// prepare 执行"应用解析 → 检索 → 模板渲染 → 技能注入 → 工具挂载"。
+func (s *Service) prepare(ctx context.Context, appID string, classID int64, classSlug, question string) (*prepared, error) {
 	app, err := s.Platform.GetApp(ctx, appID)
 	if err != nil {
-		return Result{}, err
+		return nil, err
 	}
 
 	// 1) 知识库：只取命中的 top-k 切片，不把整库塞给模型。
@@ -92,7 +136,7 @@ func (s *Service) Ask(ctx context.Context, appID string, classID, userID int64, 
 	if app.KBEnabled {
 		hits, totalChunks, err = s.Search.Search(ctx, classID, question, app.KBTopK)
 		if err != nil {
-			return Result{}, err
+			return nil, err
 		}
 	}
 	contextText, citations := buildContext(hits)
@@ -153,41 +197,50 @@ func (s *Service) Ask(ctx context.Context, appID string, classID, userID int64, 
 			toolOwner[t.Name] = srv.ID
 		}
 	}
-	defer func() {
-		for _, s := range sessions {
-			s.conn.Close()
-		}
-	}()
 	toolNames := make([]string, 0, len(tools))
 	for _, t := range tools {
 		toolNames = append(toolNames, t.Function.Name)
 	}
 	sort.Strings(toolNames)
 
+	return &prepared{
+		app: app, messages: messages, hits: hits, totalChunks: totalChunks,
+		contextText: contextText, citations: citations,
+		skillIDs: skillIDs, skillChars: skillChars,
+		sessions: sessions, tools: tools, toolOwner: toolOwner, toolNames: toolNames,
+	}, nil
+}
+
+// Ask 执行一次应用对话（非流式，一次性返回）。
+func (s *Service) Ask(ctx context.Context, appID string, classID, userID int64, classSlug, question, conversationID string) (Result, error) {
+	started := time.Now()
+	p, err := s.prepare(ctx, appID, classID, classSlug, question)
+	if err != nil {
+		return Result{}, err
+	}
+	defer p.closeSessions()
+
 	// 5) 调模型：有 tool_calls 就执行工具并把结果回填，最多 MaxToolRounds 轮。
 	var callIDs []int64
 	var answer string
 	toolRounds := 0
+	messages := p.messages
 	for round := 0; round <= MaxToolRounds; round++ {
 		req := llm.Request{
-			Model: app.Model, Messages: messages,
-			Temperature: app.Temperature, MaxTokens: app.MaxTokens,
-			Tools: tools, Stream: false,
+			Model: p.app.Model, Messages: messages,
+			Temperature: p.app.Temperature, MaxTokens: p.app.MaxTokens,
+			Tools: p.tools, Stream: false,
 		}
 		startedCall := time.Now()
 		resp, reqBody, respBody, err := s.LLM.Chat(ctx, req)
 		latency := time.Since(startedCall).Milliseconds()
 		if err != nil {
-			_, _ = s.Platform.DB.ExecContext(ctx, `
-				INSERT INTO llm_calls (app_id, user_id, class_id, conversation_id, model, request_json, response_json,
-					status, latency_ms, tool_rounds, round_index, kb_chunks, kb_chars, skill_chars, tools_json)
-				VALUES (?, ?, ?, ?, ?, ?, ?, 'error', ?, ?, ?, ?, ?, ?, ?)`,
-				app.ID, userID, classID, conversationID, app.Model, string(reqBody), string(respBody),
-				latency, toolRounds, round, len(hits), len([]rune(contextText)), skillChars, mustJSON(tools))
+			_, _ = s.recordCall(ctx, p.app, userID, classID, conversationID, "error",
+				reqBody, respBody, latency, toolRounds, round, p)
 			return Result{}, err
 		}
-		id, _ := saveCall(ctx, s.Platform.DB, app, userID, classID, conversationID,
-			reqBody, respBody, latency, toolRounds, round, len(hits), len([]rune(contextText)), skillChars, tools)
+		id, _ := s.recordCall(ctx, p.app, userID, classID, conversationID, "ok",
+			reqBody, respBody, latency, toolRounds, round, p)
 		if id > 0 {
 			callIDs = append(callIDs, id)
 		}
@@ -199,7 +252,7 @@ func (s *Service) Ask(ctx context.Context, appID string, classID, userID int64, 
 		// 记录 assistant 的工具请求，然后执行工具、回填结果。
 		messages = append(messages, msg)
 		for _, tc := range msg.ToolCalls {
-			output, callErr := s.callTool(ctx, sessions, toolOwner, tc)
+			output, callErr := s.callTool(ctx, p.sessions, p.toolOwner, tc)
 			if callErr != nil {
 				output = "工具调用失败: " + callErr.Error()
 			}
@@ -213,19 +266,93 @@ func (s *Service) Ask(ctx context.Context, appID string, classID, userID int64, 
 		answer = "（模型未返回文本内容）"
 	}
 
-	return Result{
-		Answer: answer, Citations: citations, ConversationID: conversationID,
-		Meta: Meta{
-			AppID: app.ID, AppName: app.Name, Model: app.Model,
-			Temperature: app.Temperature, MaxTokens: app.MaxTokens,
-			TemplateID: app.Template.ID, TemplateUsed: true,
-			KBEnabled: app.KBEnabled, KBChunks: len(hits), KBChars: len([]rune(contextText)),
-			KBTotalChunks: totalChunks,
-			SkillIDs:      skillIDs, SkillChars: skillChars, ToolNames: toolNames,
-			LLMCalls: callIDs, ToolRounds: toolRounds,
-			LatencyMS: time.Since(started).Milliseconds(),
-		},
-	}, nil
+	meta := p.meta()
+	meta.LLMCalls, meta.ToolRounds = callIDs, toolRounds
+	meta.LatencyMS = time.Since(started).Milliseconds()
+	return Result{Answer: answer, Citations: p.citations, ConversationID: conversationID, Meta: meta}, nil
+}
+
+// AskStream 执行流式应用对话（迭代 4）。
+// emit 收到的事件序列固定为：meta → delta... → done，或 meta → error。
+// 无 MCP 工具的应用首轮真正逐 token 推送；带工具的应用先跑完非流式工具循环，
+// 再把最终答案整体作为一帧 delta 下发（FinalStreamed=false，见 design D4）。
+func (s *Service) AskStream(ctx context.Context, appID string, classID, userID int64, classSlug, question, conversationID string,
+	emit func(event string, payload any) error) (Result, error) {
+	started := time.Now()
+	p, err := s.prepare(ctx, appID, classID, classSlug, question)
+	if err != nil {
+		return Result{}, err
+	}
+	defer p.closeSessions()
+
+	meta := p.meta()
+	if err := emit("meta", map[string]any{"citations": p.citations, "meta": meta}); err != nil {
+		return Result{}, err
+	}
+
+	if len(p.tools) > 0 {
+		// 工具路径：整段非流式跑完，最终答案一帧下发。
+		result, err := s.Ask(ctx, appID, classID, userID, classSlug, question, conversationID)
+		if err != nil {
+			_ = emit("error", map[string]string{"message": "对话失败"})
+			return Result{}, err
+		}
+		if err := emit("delta", map[string]any{"text": result.Answer}); err != nil {
+			return Result{}, err
+		}
+		result.Meta.FinalStreamed = false
+		if err := emit("done", map[string]any{"answer": result.Answer, "citations": result.Citations, "meta": result.Meta}); err != nil {
+			return Result{}, err
+		}
+		return result, nil
+	}
+
+	req := llm.Request{
+		Model: p.app.Model, Messages: p.messages,
+		Temperature: p.app.Temperature, MaxTokens: p.app.MaxTokens,
+		Stream: true,
+	}
+	var callErr error
+	answer, reqBody, respBody, err := s.LLM.ChatStream(ctx, req, func(delta string) error {
+		return emit("delta", map[string]any{"text": delta})
+	})
+	if err != nil {
+		_, _ = s.recordCall(ctx, p.app, userID, classID, conversationID, "error",
+			reqBody, respBody, time.Since(started).Milliseconds(), 0, 0, p)
+		_ = emit("error", map[string]string{"message": "对话失败"})
+		return Result{}, err
+	}
+	callID, _ := s.recordCall(ctx, p.app, userID, classID, conversationID, "ok",
+		reqBody, respBody, time.Since(started).Milliseconds(), 0, 0, p)
+	if callErr != nil {
+		_ = emit("error", map[string]string{"message": "对话失败"})
+		return Result{}, callErr
+	}
+	answer = strings.TrimSpace(answer)
+	if answer == "" {
+		answer = "（模型未返回文本内容）"
+	}
+
+	meta.LLMCalls = []int64{callID}
+	meta.LatencyMS = time.Since(started).Milliseconds()
+	meta.FinalStreamed = true
+	result := Result{Answer: answer, Citations: p.citations, ConversationID: conversationID, Meta: meta}
+	if err := emit("done", map[string]any{"answer": answer, "citations": p.citations, "meta": meta}); err != nil {
+		return Result{}, err
+	}
+	return result, nil
+}
+
+// recordCall 落库一次调用，并返回 llm_calls 主键；status 为 'ok' 或 'error'。
+func (s *Service) recordCall(ctx context.Context, app platform.App, userID, classID int64, conversationID, status string,
+	reqBody, respBody []byte, latency int64, toolRounds, round int, p *prepared) (int64, error) {
+	if status == "error" {
+		_, _ = SaveCall(ctx, s.Platform.DB, app, userID, classID, conversationID, status,
+			reqBody, respBody, latency, toolRounds, round, len(p.hits), len([]rune(p.contextText)), p.skillChars, p.tools)
+		return 0, nil
+	}
+	return SaveCall(ctx, s.Platform.DB, app, userID, classID, conversationID, status,
+		reqBody, respBody, latency, toolRounds, round, len(p.hits), len([]rune(p.contextText)), p.skillChars, p.tools)
 }
 
 func (s *Service) callTool(ctx context.Context, sessions []mcpSession, owner map[string]string, tc llm.ToolCall) (string, error) {
@@ -288,14 +415,16 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
-func saveCall(ctx context.Context, db *sql.DB, app platform.App, userID, classID int64, conversationID string,
+// SaveCall 把一次 LLM 调用的完整请求 / 响应写入 llm_calls，供验收回放。
+// 除应用对话外，作业批改与错题讲解也复用同一条落库路径。
+func SaveCall(ctx context.Context, db *sql.DB, app platform.App, userID, classID int64, conversationID, status string,
 	reqBody, respBody []byte, latency int64, toolRounds, round, kbChunks, kbChars, skillChars int, tools []llm.Tool) (int64, error) {
 	res, err := db.ExecContext(ctx, `
 		INSERT INTO llm_calls (app_id, user_id, class_id, conversation_id, model, request_json, response_json,
 			status, latency_ms, tool_rounds, round_index, kb_chunks, kb_chars, skill_chars, tools_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		app.ID, userID, classID, conversationID, app.Model, string(reqBody), string(respBody),
-		latency, toolRounds, round, kbChunks, kbChars, skillChars, mustJSON(tools))
+		status, latency, toolRounds, round, kbChunks, kbChars, skillChars, mustJSON(tools))
 	if err != nil {
 		return 0, err
 	}

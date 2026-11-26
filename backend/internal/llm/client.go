@@ -3,12 +3,14 @@
 package llm
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -124,6 +126,85 @@ func (c *Client) Chat(ctx context.Context, req Request) (Response, []byte, []byt
 		return Response{}, body, raw, fmt.Errorf("对话网关未返回候选")
 	}
 	return parsed, body, raw, nil
+}
+
+// streamChoice 是流式响应里一条 chunk 的增量。
+type streamChunk struct {
+	Choices []struct {
+		Delta struct {
+			Content string `json:"content"`
+		} `json:"delta"`
+		Finish *string `json:"finish_reason"`
+	} `json:"choices"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// ChatStream 以 stream: true 请求网关，逐 chunk 通过 onDelta 回调文本增量。
+// 返回累计的完整正文与原始 chunk 的拼接（第二个返回值，供落库回放）。
+// 解析遇到 [DONE] 结束；任何协议错误都让上层按"失败"处理，不得交付半截结果。
+func (c *Client) ChatStream(ctx context.Context, req Request, onDelta func(delta string) error) (string, []byte, []byte, error) {
+	req.Stream = true
+	body, err := json.Marshal(req)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return "", body, nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
+
+	resp, err := c.HTTP.Do(httpReq)
+	if err != nil {
+		return "", body, nil, fmt.Errorf("调用对话网关失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+		return "", body, raw, fmt.Errorf("对话网关返回 %d: %s", resp.StatusCode, truncate(string(raw), 300))
+	}
+
+	var full strings.Builder
+	var captured bytes.Buffer
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if payload == "[DONE]" {
+			return full.String(), body, captured.Bytes(), nil
+		}
+		captured.WriteString(line)
+		captured.WriteByte('\n')
+		var chunk streamChunk
+		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
+			return "", body, captured.Bytes(), fmt.Errorf("解析流式 chunk 失败: %w", err)
+		}
+		if chunk.Error != nil {
+			return "", body, captured.Bytes(), fmt.Errorf("对话网关报错: %s", chunk.Error.Message)
+		}
+		if len(chunk.Choices) == 0 {
+			continue
+		}
+		delta := chunk.Choices[0].Delta.Content
+		if delta == "" {
+			continue
+		}
+		full.WriteString(delta)
+		if err := onDelta(delta); err != nil {
+			return "", body, captured.Bytes(), err
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", body, captured.Bytes(), fmt.Errorf("读取流式响应失败: %w", err)
+	}
+	return full.String(), body, captured.Bytes(), nil
 }
 
 func truncate(s string, n int) string {

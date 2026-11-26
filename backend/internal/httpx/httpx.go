@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -44,6 +45,24 @@ func SessionFrom(ctx context.Context) (auth.Session, bool) {
 // ErrorBody 是所有失败响应的统一结构。
 type ErrorBody struct {
 	Error string `json:"error"`
+}
+
+// ClientIP 取真实客户端 IP。生产链路里 Nginx 会带上 X-Real-IP。
+func ClientIP(r *http.Request) string {
+	if v := strings.TrimSpace(r.Header.Get("X-Real-IP")); v != "" {
+		return v
+	}
+	if v := r.Header.Get("X-Forwarded-For"); v != "" {
+		if idx := strings.Index(v, ","); idx > 0 {
+			return strings.TrimSpace(v[:idx])
+		}
+		return strings.TrimSpace(v)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
 // JSON 写出一个 JSON 响应。
@@ -168,6 +187,14 @@ type statusWriter struct {
 func (w *statusWriter) WriteHeader(status int) {
 	w.status = status
 	w.ResponseWriter.WriteHeader(status)
+}
+
+// Flush 让被包装后的 writer 仍然满足 http.Flusher——
+// SSE 处理器靠它逐帧下发，没有这层透传，流式接口会被中间件悄悄吃掉。
+func (w *statusWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 // Log 记录每个请求的方法、路径、状态码与耗时；跨班访问的真实原因也在这里留痕。

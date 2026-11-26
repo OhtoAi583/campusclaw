@@ -595,3 +595,48 @@ select {
 @media (max-width: 760px) {
   .call-grid { grid-template-columns: 1fr; }
 }
+
+/* ---- 作业主线（迭代 4） ---- */
+.form-grid { display: grid; gap: 0.6rem; }
+.form-grid textarea, .form-grid input {
+  width: 100%; box-sizing: border-box; padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--input-bg, transparent); color: inherit; font: inherit;
+}
+.prompt-block {
+  white-space: pre-wrap; word-break: break-word;
+  background: var(--panel-alt, rgba(127,127,127,0.08));
+  border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.8rem;
+  font-size: 0.9rem;
+}
+.item.clickable { cursor: pointer; }
+.item.clickable.active, .item.active { border-color: var(--accent, #4f8ef7); }
+.chip-open { border-color: #2ea44f; color: #2ea44f; }
+.submission-head { cursor: pointer; display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; }
+.submission-body { margin-top: 0.5rem; }
+.submission-body h4 { margin: 0.6rem 0 0.2rem; font-size: 0.85rem; }
+.regrade-row { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.6rem; flex-wrap: wrap; }
+.regrade-row input {
+  width: 10rem; padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--input-bg, transparent); color: inherit; font: inherit;
+}
+
+/* ---- 审计页（迭代 5） ---- */
+select {
+  padding: 0.4rem 0.6rem; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--input-bg, transparent); color: inherit; font: inherit;
+}
+.chip-denied, .chip-failed { border-color: #d5463a; color: #d5463a; }
+.chip-ok { border-color: #2ea44f; color: #2ea44f; }
+
+/* ---- 配置抽屉（迭代 6） ---- */
+.config-drawer {
+  display: flex; gap: 0.8rem; flex-wrap: wrap; align-items: end;
+  border: 1px solid var(--border); border-radius: 10px; padding: 0.7rem 0.9rem; margin-bottom: 0.7rem;
+}
+.config-drawer label { display: grid; gap: 0.25rem; font-size: 0.8rem; color: var(--muted, #888); }
+.config-drawer input {
+  padding: 0.35rem 0.55rem; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--input-bg, transparent); color: inherit; font: inherit; width: 9rem;
+}

@@ -112,6 +112,14 @@ export default function MaterialsPage({ identity, onExpired }: Props) {
           <Link to="/platform" className="ghost">
             AI 应用
           </Link>
+          <Link to="/assignments" className="ghost">
+            作业
+          </Link>
+          {identity.role === 'teacher' && (
+            <Link to="/audit" className="ghost">
+              审计
+            </Link>
+          )}
           {identity.role === 'teacher' ? (
             <button type="button" className="primary" onClick={() => setUploadOpen(true)}>
               上传材料
