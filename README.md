@@ -1,23 +1,29 @@
-# CampusClaw · 迭代 1：认证授权与知识库入库
+# CampusClaw
 
-面向中小学教研场景的智能体底座。本迭代只交付**教研材料与知识库底座**：
-登录与角色权限、班级数据边界、材料上传与知识库入库。
+面向中小学教研场景的智能助手平台，实现课程要求的三条主路径：
 
-> 判断标准不是界面好不好看，而是：**能登录、能隔离、能上传入库、第三方能按 README 复现。**
+1. **讲义入库与检索**：教师上传本班讲义，服务端校验归属后切分建索引，学生在本班范围内关键字 / 向量 / 混合检索，命中带来源；
+2. **助手提问与技能**：校验归属 → 加载提示词与已启用技能 → 按需检索或调用 MCP 工具 → **流式**返回，每次调用完整落库可回放；
+3. **作业提交、批改与错题**：教师发布作业，学生截止前提交，批改任务入队异步执行，教师可改分，判错进错题由错题讲解技能按错因讲解。
 
-## 范围（本迭代做什么）
+外加课程要求的三项技能（解题引导 / 作业批改 / 错题讲解，可启停）、可查询审计、数据库消息队列、Docker Compose 一键部署。
 
-- 账号密码登录 + 服务端会话（`HttpOnly` + `SameSite=Lax`），登录换发会话 ID 防会话固定，登出立即失效。
-- 角色授权：**教师**可上传 / 查看 / 下载本班材料；**学生**只能查看 / 下载。
-- 班级数据边界：租户标识只来自服务端会话；列表按班过滤，按 ID 读取「先取行再核对班级」。
-- 材料上传（`.txt` / `.md`）：白名单校验、大小上限、UTF-8 校验、服务端生成存储名，
-  `materials` 与 `knowledge_entries` **同事务**写入，失败不留残留。
-- 最小 Web：登录页 + 材料页（本班搜索、列表 / 网格、深浅色、命令面板、上传进度、toast、Markdown GFM）。
+> 判断标准不是界面好不好看，而是：**能登录、能隔离、三条主路径能闭环、第三方能按 README 复现。**
+
+各迭代增量：
+
+- **迭代 1**：认证授权与知识库入库（已归档 `openspec/changes/archive/2026-09-23-add-auth-upload-isolation/`）
+- **迭代 2**：限定班级范围的检索与内容溯源（`2026-10-28-add-class-scoped-retrieval/`）
+- **迭代 3**：AI 应用平台（多应用 / 模板 / 技能 / MCP）
+- **迭代 4**：作业主线 + 三项技能 + 流式会话（`2026-11-26-add-assignment-grading/`）
+- **迭代 5**：异步批改队列 + 可查询审计（`2026-11-26-add-async-grading-audit/`）
+- **迭代 6**：混合检索（关键字 + 向量 + RRF）+ 助手配置编辑（`2026-11-26-add-hybrid-search-config/`）
+- **迭代 7**：生产部署配置与操作书（本文件 + `docs/deploy-prod.md`）
 
 ## 不做（Non-goals）
 
-向量检索、RAG、知识库问答、对话助手、作业批改、JWT / OAuth / SSO、平台超级管理员、
-注册改密、多校多租户、PDF / Word / 图片解析、Kubernetes / CI / 公网域名 / HTTPS / 多副本。
+平台超级管理员、注册改密、多校多租户、PDF / Word / 图片解析、家长端、多校区运营、
+Kubernetes / 多副本、外部消息中间件（数据库队列代替，见「异步批改」）、多助手按班配置。
 
 ## 关键约定（请先读这三条）
 
@@ -158,6 +164,61 @@ curl -s -b cookie.jar http://localhost:8080/api/llm-calls/1 | python3 -m json.to
 - **MCP 工具**：`tools/list` 的 schema 原样转成 OpenAI function schema，放进请求的 `tools` 字段；
   模型返回 `tool_calls` 后由平台执行工具，把 `assistant(tool_calls)` 与 `tool(结果)` 追加进 messages 再请求一次。
 
+## 作业主线（迭代 4）
+
+- 教师发布作业（标题 / 要求 / 截止时间）；学生截止前提交或覆盖重交（唯一键 `assignment_id+student_id`，
+  重交重置 AI 批改、教师改分保留），同步触发 AI 批改：「作业批改」技能 + 本班知识库上下文。
+- 批改输出严格按 `分数：N`（首行）+ 评语；**解析不出分数不落 `ai_score`**，状态记 `grading_failed` 供人工处理——
+  宁可暴露失败，不接受模型声称完成。
+- 教师可改分（覆盖 AI 分、记录改分人）；有效分数 = 教师分（若有）否则 AI 分。
+- 判错（有效分 < `GRADING_PASS_SCORE`，默认 60）的提交可调用「错题讲解」技能生成按错因的讲解并缓存。
+- 三项内置技能 `solve-guide` / `assignment-grading` / `mistake-explain` 支持启用 / 停用；
+  停用批改技能后提交落库但置 `grading_failed`，重新启用后任务恢复——启停链路的失败语义可验收。
+
+## 流式会话（迭代 4）
+
+`POST /api/chat/stream` 以 SSE 帧（`meta` → `delta* → done`/`error`）返回应用对话。
+无 MCP 工具的应用逐 token 推送；带工具的应用先跑完非流式工具循环、最终答案一帧下发
+（`meta.final_streamed=false`，见 change 的 design D4）。
+流式调用与非流式同样把完整请求 / 累计响应落 `llm_calls` 可回放；nginx 已为该路径关闭代理缓冲并放宽读超时。
+
+## 异步批改（迭代 5）——数据库消息队列
+
+提交接口只做三件事：校验、落库、入队，立即返回 202 + `job_id`（LLM 延迟不再影响提交接口）。
+进程内 worker 每 500ms 用 `SELECT ... FOR UPDATE SKIP LOCKED` 租约取任务执行批改；
+失败重试至 3 次后置 `failed`，提交记 `grading_failed`；卡死 running 任务 10 分钟后自动回收。
+
+为什么是 DB 队列而不是 Redis/RabbitMQ——它满足课程对消息队列的全部验收要点，
+且不引入新基础设施；将来替换时只动 `internal/jobs` 存储层：
+
+| 队列价值 | DB 队列实现 | 真实 MQ 对应物 |
+| --- | --- | --- |
+| 解耦 | 提交立即 202，批改由 worker 消费 | 生产者 / 消费者进程分离 |
+| 削峰 | `jobs` 表缓冲突发提交 | 队列深度缓冲 |
+| 可靠 | 行持久化，重启不丢 | 消息持久化 |
+| 重试 | attempts ≤ 3 回 pending，final → failed | retry / DLQ |
+| 幂等消费 | 以（作业， 学生）重写批改列；dedupe_key 唯一约束防重复入队 | exactly-once 语义（业务层实现） |
+| 有序性 | id 自增 + 单消费者循环 | 分区有序 |
+
+前端轮询 `GET /api/jobs/{id}`（1s × 至 45s），完成自动回显分数与评语。
+
+## 可查询审计（迭代 5）
+
+`audit_logs` 记录关键动作：登录成败、上传、跨班拒绝、发布、提交、批注入队/完成/失败、教师改分、
+技能启停、配置修改。审计是旁路证据：**写入失败只记日志，绝不阻断业务**。
+`GET /api/audit`（仅教师、仅本班 + 未分班事件如登录失败）支持动作/结果过滤，每页 50 条；
+跨班越权事件记在尝试者所在班级，A 班教师看不到 B 班动作，边界与业务数据一致。
+
+## 混合检索与助手配置（迭代 6）
+
+- `POST /api/search` 新增 `mode`：`keyword`（MySQL ngram `MATCH AGAINST`）、`vector`（现有余弦相似度）、
+  `hybrid`（两路 RRF 融合，k=60，不带量纲加权——只按名次融合；双路命中的切片升位）。
+  省略 `mode` 按 hybrid；两路都在 SQL 层先按班级过滤、应用层二次断言，**三种 mode 的跨班结果都必须为空**。
+- 评测：`MODE=keyword|vector|hybrid ./scripts/eval-retrieval.sh` 对同一份用例集评测三种模式。
+- 助手配置（仅教师，全部写审计 `config.updated`/`skill.toggled`）：编辑模板正文（必须保留 `{{question}}`）、
+  应用参数（模型 / temperature / max_tokens / top_k）、技能启停。修改即时生效于后续请求，
+  `llm_calls` 原始报文可回放证明。
+
 ## 接口一览
 
 | 方法 | 路径 | 鉴权 | 成功 | 失败 |
@@ -170,19 +231,39 @@ curl -s -b cookie.jar http://localhost:8080/api/llm-calls/1 | python3 -m json.to
 | POST | `/api/materials` | 教师 | 201 | 401 / 403 / 400 / 413 |
 | GET | `/api/materials/{id}` | 会话 | 200（本班） | 401 / 404 |
 | GET | `/api/materials/{id}/file` | 会话 | 200（附件） | 401 / 404 |
-| POST | `/api/search` | 会话 | 200（仅本班片段 + 溯源） | 401 / 400 / 503 |
+| POST | `/api/search` | 会话 | 200（仅本班片段 + 溯源，`mode=keyword\|vector\|hybrid`） | 401 / 400 / 503 |
+| POST | `/api/chat` · `/api/chat/stream` | 会话 | 200（一次性 / SSE meta+delta+done） | 401 / 400 / 404 |
+| GET | `/api/apps` · `/api/apps/{id}` | 会话 | 200 | 401 / 404 |
+| PATCH | `/api/apps/{id}` | 教师 | 200（参数即时生效） | 401 / 403 / 400 / 404 |
+| GET | `/api/templates` | 会话 | 200 | 401 |
+| PATCH | `/api/templates/{id}` | 教师 | 200（须保留 `{{question}}`） | 400 / 403 / 404 |
+| GET | `/api/skills` · POST `/api/skills` | 会话 / 教师 | 200 / 201（`.md`） | 401 / 403 / 400 |
+| POST | `/api/skills/{id}/{enable\|disable}` | 教师 | 200 | 401 / 403 / 404 |
+| GET | `/api/mcp/servers` · `/api/mcp/servers/{id}/tools` | 会话 | 200 | 401 / 404 / 502 |
+| GET | `/api/llm-calls` · `/api/llm-calls/{id}` | 会话 | 200 | 401 / 404 |
+| GET | `/api/assignments` | 会话 | 200（仅本班；教师附提交数，学生附自己状态） | 401 |
+| POST | `/api/assignments` | 教师 | 201 | 401 / 403 / 400 |
+| POST | `/api/assignments/{id}/submit` | 学生 | 202（`job_id` + `status=grading`） | 401 / 403 / 404 / 400（deadline） |
+| GET | `/api/assignments/{id}/submissions` | 教师 | 200 | 401 / 403 / 404 |
+| GET | `/api/submissions/{id}` | 会话 | 200（学生只能看自己的，否则同形 404） | 401 / 404 |
+| POST | `/api/submissions/{id}/grade` | 教师 | 200（覆盖 AI 分 + 记录改分人） | 401 / 403 / 400 / 404 |
+| POST | `/api/submissions/{id}/explain` | 会话 | 200（低于阈值才可，结果缓存） | 400（skill_disabled / not_mistaken） |
+| GET | `/api/jobs/{id}` | 会话 | 200（学生只能看自己的任务） | 401 / 404 |
+| GET | `/api/audit` | 教师 | 200（仅本班，动作/结果过滤分页） | 401 / 403 |
 
 ## 快速开始（Docker Compose，标准启动方式）
 
 ```bash
 cp .env.example .env
-# 填写 SESSION_SECRET、DB_ROOT_PASSWORD、DB_PASSWORD、三个 SEED_*_PASSWORD
+# 填写 SESSION_SECRET、JWT_SECRET、DB_ROOT_PASSWORD、DB_PASSWORD、三个 SEED_*_PASSWORD、CHAT_API_KEY
 # 生成密钥示例：openssl rand -hex 32
 
 docker compose up --build -d
 docker compose ps
 # 打开 http://localhost:8080
 ```
+
+**生产（公网）部署**：见 `docs/deploy-prod.md`（域名 / 证书 / 生产 nginx / 安全勾选项）。
 
 只有 **web** 映射宿主端口（默认 8080）；`db` 不映射 3306，`api` 不单独暴露。
 数据放在 volume 里：`docker compose down` 后再 `up -d`（**不加 `-v`**）数据仍在；`-v` 只用于主动重置。
@@ -234,7 +315,11 @@ cd frontend && npm run build       # TypeScript 类型检查 + 构建
 | `internal/mcp` | 对真实 MCP 演示服务器完成 initialize → tools/list → tools/call |
 | `internal/chat` | 模板渲染、检索上下文与出处编号、参数切分 |
 | `internal/answer` | 提示词只带证据、摘录式回答带 `[n]`、无依据文案 |
-| `internal/server` | SKILL.md 元信息解析（frontmatter / 标题 / 文件名回退）、id 规整 |
+| `internal/llm`（流式） | SSE chunk 逐帧解析、[DONE] 终结、网关错误状态与流内 error |
+| `internal/assignments` | 首行分数解析（正常/缺行/越界/零满分）、失败保留原文 |
+| `internal/jobs` | `TerminalError` 不可重试的包装识别；真实 MySQL 集成测试（env `JOBS_TEST_DSN`）覆盖入队幂等、租约-重试-失败状态机 |
+| `internal/search`（RRF） | 双路命中升位、单路保留、去重、空输入 |
+| `internal/server` | SKILL.md 元信息解析（frontmatter / 标题 / 文件名回退）、id 规整、模板占位符校验 |
 
 ## 安全说明
 
@@ -251,5 +336,7 @@ cd frontend && npm run build       # TypeScript 类型检查 + 构建
 - `homework/0923-文件下载权限/作业-0923-文件下载是否需要权限.md`：文件下载权限的分析与截图证据
 - `docs/iteration-1.md`：迭代说明与四项设计决策（ADR）
 - `docs/evidence.md`：主路径与失败路径的验收证据
-- `openspec/`：变更的 proposal / design / tasks / delta spec（迭代 1 已归档；迭代 2 为 `changes/add-class-scoped-retrieval/`）
-- `eval/retrieval-cases.json`：检索质量门禁用例
+- `docs/deploy-prod.md`：生产部署操作书（域名 / 证书 / 安全勾选项）
+- `openspec/`：六套变更的 proposal / design / tasks / delta spec，均已归档 `changes/archive/`，
+  五大能力快照在 `specs/`（auth-upload / kb-retrieval / assignment-grading / async-grading / hybrid-search）
+- `eval/retrieval-cases.json`：检索质量门禁用例（`MODE=` 三种模式跑）
