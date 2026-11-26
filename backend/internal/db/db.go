@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 
 	"campusclaw/backend/internal/config"
 )
@@ -76,6 +76,11 @@ func Migrate(ctx context.Context, pool *sql.DB) error {
 		}
 		for _, stmt := range splitStatements(string(script)) {
 			if _, err := pool.ExecContext(ctx, stmt); err != nil {
+				var myErr *mysql.MySQLError
+				if errors.As(err, &myErr) && myErr.Number == 1061 {
+					// 索引已存在（ALTER ... ADD KEY 不支持 IF NOT EXISTS），视为幂等成功。
+					continue
+				}
 				return fmt.Errorf("执行迁移 %s 失败: %w", name, err)
 			}
 		}

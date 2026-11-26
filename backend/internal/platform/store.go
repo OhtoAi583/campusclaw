@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // ErrNotFound 表示配置不存在。
@@ -208,6 +209,111 @@ func (s *Store) UpsertSkill(ctx context.Context, sk Skill) error {
 			source_filename=VALUES(source_filename), size_chars=VALUES(size_chars)`,
 		sk.ID, sk.Name, sk.Description, sk.Body, sk.SourceFilename, sk.SizeChars)
 	return err
+}
+
+// GetTemplate 读取单个提示词模板。
+func (s *Store) GetTemplate(ctx context.Context, id string) (Template, error) {
+	var t Template
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, name, description, system_template, user_template, variables
+		FROM prompt_templates WHERE id = ?`, id).
+		Scan(&t.ID, &t.Name, &t.Description, &t.SystemTemplate, &t.UserTemplate, &t.Variables)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Template{}, ErrNotFound
+	}
+	return t, err
+}
+
+// GetSkill 读取单个技能（含正文与启停状态）。
+func (s *Store) GetSkill(ctx context.Context, id string) (Skill, error) {
+	var sk Skill
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, name, description, body, builtin, enabled, source_filename, size_chars
+		FROM skills WHERE id = ?`, id).
+		Scan(&sk.ID, &sk.Name, &sk.Description, &sk.Body, &sk.Builtin,
+			&sk.Enabled, &sk.SourceFilename, &sk.SizeChars)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Skill{}, ErrNotFound
+	}
+	return sk, err
+}
+
+// SetSkillEnabled 启用或停用一个技能。
+func (s *Store) SetSkillEnabled(ctx context.Context, id string, enabled bool) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE skills SET enabled = ? WHERE id = ?`, enabled, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// UpdateTemplate 覆盖式更新模板正文与描述（占位符合法性由调用方校验）。
+func (s *Store) UpdateTemplate(ctx context.Context, id, system, user, description string) error {
+	res, err := s.DB.ExecContext(ctx, `
+		UPDATE prompt_templates SET system_template = ?, user_template = ?, description = ? WHERE id = ?`,
+		system, user, description, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// AppUpdate 是可编辑的应用参数；nil 字段保持不变。
+type AppUpdate struct {
+	Model       *string
+	Temperature *float64
+	MaxTokens   *int
+	KBEnabled   *bool
+	KBTopK      *int
+	Enabled     *bool
+}
+
+// UpdateApp 更新应用参数；全部字段为 nil 时视为无操作，直接返回。
+func (s *Store) UpdateApp(ctx context.Context, id string, u AppUpdate) error {
+	sets := []string{}
+	args := []any{}
+	if u.Model != nil {
+		sets = append(sets, "model = ?")
+		args = append(args, *u.Model)
+	}
+	if u.Temperature != nil {
+		sets = append(sets, "temperature = ?")
+		args = append(args, *u.Temperature)
+	}
+	if u.MaxTokens != nil {
+		sets = append(sets, "max_tokens = ?")
+		args = append(args, *u.MaxTokens)
+	}
+	if u.KBEnabled != nil {
+		sets = append(sets, "kb_enabled = ?")
+		args = append(args, *u.KBEnabled)
+	}
+	if u.KBTopK != nil {
+		sets = append(sets, "kb_top_k = ?")
+		args = append(args, *u.KBTopK)
+	}
+	if u.Enabled != nil {
+		sets = append(sets, "enabled = ?")
+		args = append(args, *u.Enabled)
+	}
+	if len(sets) == 0 {
+		return nil
+	}
+	args = append(args, id)
+	res, err := s.DB.ExecContext(ctx, `UPDATE ai_apps SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // ListMCPServers 返回全部 MCP 服务器。
