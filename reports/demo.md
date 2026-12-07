@@ -2,7 +2,7 @@
 
 Recording: `reports/recording/campusclaw-demo.webm` (local, ignored by Git).
 The verified recording is 1440x1000 VP9 WebM, approximately 31 seconds, under the
-three-minute requirement. Actual `make check` and `make check-security` processes
+three-minute requirement (the final re-recording is approximately 27 seconds). Actual `make check` and `make check-security` processes
 run during recording; their output is displayed live, not replayed from a log.
 Teacher upload/publish, student search/submit, successful async grading,
 mistake explanation and streaming solve tutor follow in the same browser video.

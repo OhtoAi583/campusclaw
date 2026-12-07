@@ -48,7 +48,7 @@ CI 用 MySQL 8 并构建带提交 SHA 的镜像。main 已启用必须通过 `qu
 [监控演练](reports/monitoring.md) 证明真实错误率持续五分钟触发并送达本地通知。
 录屏与浏览器结果见 [演示说明](reports/demo.md)。
 暂缓：公网 HTTPS 验收、视频上传链接、[三名真实用户反馈](reports/feedback.md)；
-独立审查仍待实际审查者完成，草稿 PR 不自动合并。
+独立审查仍待实际审查者完成，[草稿 PR #1](https://github.com/OhtoAi583/campusclaw/pull/1) 不自动合并。
 
 ## 6. 返工与回归规则
 

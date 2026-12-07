@@ -2,6 +2,9 @@
 
 2026-12-07: real Prometheus -> Alertmanager -> local HTTP notification receiver
 exercise passed. [Machine evidence](evidence/monitoring.json).
+After the final restart and browser run, [all three skills](evidence/skills-final.json)
+also report successful real calls; [scrape health](evidence/monitoring-health.json)
+confirms the application is reachable.
 
 The dashboard provisions skill calls, error ratio, HTTP P95 and queue depth.
 All three required skills have bounded named counters; routes do not contain raw

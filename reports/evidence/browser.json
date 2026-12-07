@@ -1,5 +1,5 @@
 {
-  "started_at": "2026-12-07T05:27:00.442Z",
+  "started_at": "2026-12-07T05:30:08.927Z",
   "steps": [
     {
       "command": "make check",
@@ -48,5 +48,5 @@
     }
   ],
   "desktop_errors": [],
-  "duration_seconds": 29.035
+  "duration_seconds": 24.864
 }
