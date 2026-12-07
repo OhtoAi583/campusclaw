@@ -15,6 +15,7 @@ import (
 
 	"campusclaw/backend/internal/llm"
 	"campusclaw/backend/internal/mcp"
+	"campusclaw/backend/internal/observability"
 	"campusclaw/backend/internal/platform"
 	"campusclaw/backend/internal/search"
 )
@@ -86,6 +87,7 @@ type Service struct {
 	Platform *platform.Store
 	Search   *search.Service
 	LLM      *llm.Client
+	Metrics  *observability.Metrics
 }
 
 // prepared 是 Ask 与 AskStream 共享的前置编排结果。
@@ -212,7 +214,14 @@ func (s *Service) prepare(ctx context.Context, appID string, classID int64, clas
 }
 
 // Ask 执行一次应用对话（非流式，一次性返回）。
-func (s *Service) Ask(ctx context.Context, appID string, classID, userID int64, classSlug, question, conversationID string) (Result, error) {
+func (s *Service) Ask(ctx context.Context, appID string, classID, userID int64, classSlug, question, conversationID string) (result Result, retErr error) {
+	if appID == "solve-tutor" {
+		defer func() { s.Metrics.Skill("solve-guide", retErr) }()
+	}
+	return s.ask(ctx, appID, classID, userID, classSlug, question, conversationID)
+}
+
+func (s *Service) ask(ctx context.Context, appID string, classID, userID int64, classSlug, question, conversationID string) (Result, error) {
 	started := time.Now()
 	p, err := s.prepare(ctx, appID, classID, classSlug, question)
 	if err != nil {
@@ -277,7 +286,10 @@ func (s *Service) Ask(ctx context.Context, appID string, classID, userID int64, 
 // 无 MCP 工具的应用首轮真正逐 token 推送；带工具的应用先跑完非流式工具循环，
 // 再把最终答案整体作为一帧 delta 下发（FinalStreamed=false，见 design D4）。
 func (s *Service) AskStream(ctx context.Context, appID string, classID, userID int64, classSlug, question, conversationID string,
-	emit func(event string, payload any) error) (Result, error) {
+	emit func(event string, payload any) error) (result Result, retErr error) {
+	if appID == "solve-tutor" {
+		defer func() { s.Metrics.Skill("solve-guide", retErr) }()
+	}
 	started := time.Now()
 	p, err := s.prepare(ctx, appID, classID, classSlug, question)
 	if err != nil {
@@ -292,7 +304,7 @@ func (s *Service) AskStream(ctx context.Context, appID string, classID, userID i
 
 	if len(p.tools) > 0 {
 		// 工具路径：整段非流式跑完，最终答案一帧下发。
-		result, err := s.Ask(ctx, appID, classID, userID, classSlug, question, conversationID)
+		result, err := s.ask(ctx, appID, classID, userID, classSlug, question, conversationID)
 		if err != nil {
 			_ = emit("error", map[string]string{"message": "对话失败"})
 			return Result{}, err
@@ -336,7 +348,7 @@ func (s *Service) AskStream(ctx context.Context, appID string, classID, userID i
 	meta.LLMCalls = []int64{callID}
 	meta.LatencyMS = time.Since(started).Milliseconds()
 	meta.FinalStreamed = true
-	result := Result{Answer: answer, Citations: p.citations, ConversationID: conversationID, Meta: meta}
+	result = Result{Answer: answer, Citations: p.citations, ConversationID: conversationID, Meta: meta}
 	if err := emit("done", map[string]any{"answer": answer, "citations": p.citations, "meta": meta}); err != nil {
 		return Result{}, err
 	}

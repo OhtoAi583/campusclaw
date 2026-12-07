@@ -77,7 +77,7 @@ func Migrate(ctx context.Context, pool *sql.DB) error {
 		for _, stmt := range splitStatements(string(script)) {
 			if _, err := pool.ExecContext(ctx, stmt); err != nil {
 				var myErr *mysql.MySQLError
-				if errors.As(err, &myErr) && myErr.Number == 1061 {
+				if errors.As(err, &myErr) && (myErr.Number == 1061 || (name == "008_submission_revision.sql" && myErr.Number == 1060)) {
 					// 索引已存在（ALTER ... ADD KEY 不支持 IF NOT EXISTS），视为幂等成功。
 					continue
 				}

@@ -21,6 +21,7 @@ type GradingPayload struct {
 	AssignmentID int64 `json:"assignment_id"`
 	StudentID    int64 `json:"student_id"`
 	ClassID      int64 `json:"class_id"`
+	Revision     int64 `json:"revision"`
 }
 
 // Job 是一条队列任务。
@@ -71,11 +72,25 @@ func (q *Queue) staleAfter() time.Duration {
 
 // Enqueue 入队任务；同一 dedupe_key 幂等——重复入队返回已存在的任务而不是再造一条。
 func (q *Queue) Enqueue(ctx context.Context, typ string, payload any, dedupeKey string) (jobID int64, created bool, err error) {
+	return enqueue(ctx, q.DB, typ, payload, dedupeKey)
+}
+
+// EnqueueTx shares the business transaction, so no submission can outlive a failed enqueue.
+func (q *Queue) EnqueueTx(ctx context.Context, tx *sql.Tx, typ string, payload any, dedupeKey string) (int64, bool, error) {
+	return enqueue(ctx, tx, typ, payload, dedupeKey)
+}
+
+type executor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func enqueue(ctx context.Context, db executor, typ string, payload any, dedupeKey string) (jobID int64, created bool, err error) {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return 0, false, err
 	}
-	res, err := q.DB.ExecContext(ctx, `
+	res, err := db.ExecContext(ctx, `
 		INSERT INTO jobs (type, payload_json, dedupe_key) VALUES (?, ?, ?)
 		ON DUPLICATE KEY UPDATE id = id`, typ, string(data), dedupeKey)
 	if err != nil {
@@ -85,7 +100,7 @@ func (q *Queue) Enqueue(ctx context.Context, typ string, payload any, dedupeKey 
 	if id == 0 {
 		// 命中唯一键：拿回既有任务 id。
 		var existing int64
-		if err := q.DB.QueryRowContext(ctx, `SELECT id FROM jobs WHERE dedupe_key = ?`, dedupeKey).Scan(&existing); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT id FROM jobs WHERE dedupe_key = ?`, dedupeKey).Scan(&existing); err != nil {
 			return 0, false, fmt.Errorf("回读幂等任务失败: %w", err)
 		}
 		return existing, false, nil
@@ -182,6 +197,7 @@ type Worker struct {
 	Handlers     map[string]Handler
 	MaxAttempts  int
 	PollInterval time.Duration
+	OnFailure    func(context.Context, json.RawMessage, error)
 }
 
 // Handler 处理一条任务；返回可重试错误重走队列，返回 RetryError{} 包装的错误直接失败。
@@ -225,6 +241,9 @@ func (w *Worker) once(ctx context.Context, maxAttempts int) {
 		return
 	}
 	if err := handler(ctx, job.Payload); err != nil {
+		if (!IsRetryable(err) || job.Attempts+1 >= maxAttempts) && w.OnFailure != nil {
+			w.OnFailure(ctx, job.Payload, err)
+		}
 		if !IsRetryable(err) {
 			_ = w.Queue.Fail(ctx, job.ID, int64(maxAttempts), maxAttempts, err)
 			slog.Warn("任务不可重试，直接失败", "job", job.ID, "type", job.Type, "error", err)

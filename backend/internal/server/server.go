@@ -20,6 +20,7 @@ import (
 	"campusclaw/backend/internal/httpx"
 	"campusclaw/backend/internal/jobs"
 	"campusclaw/backend/internal/materials"
+	"campusclaw/backend/internal/observability"
 	"campusclaw/backend/internal/platform"
 	"campusclaw/backend/internal/search"
 )
@@ -40,6 +41,7 @@ type Deps struct {
 	Assignments *assignments.Service
 	Queue       *jobs.Queue
 	Audit       audit.Recorder
+	Metrics     *observability.Metrics
 }
 
 type server struct {
@@ -48,11 +50,22 @@ type server struct {
 
 // New 返回装配好中间件的 http.Handler。
 func New(deps Deps) http.Handler {
+	if deps.Metrics == nil {
+		deps.Metrics = observability.New(deps.DB)
+	}
+	if deps.Assignments != nil {
+		deps.Assignments.Metrics = deps.Metrics
+	}
+	if deps.Chat != nil {
+		deps.Chat.Metrics = deps.Metrics
+	}
 	s := &server{deps: deps}
 	mux := http.NewServeMux()
 
 	// 存活探针：公开、不查库，只回答"进程还在不在"。
 	mux.HandleFunc("GET /health", s.health)
+	mux.HandleFunc("GET /ready", s.ready)
+	mux.Handle("GET /metrics", deps.Metrics.Handler())
 	// 认证入口。
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
@@ -122,6 +135,7 @@ func New(deps Deps) http.Handler {
 	})
 
 	var handler http.Handler = mux
+	handler = deps.Metrics.Wrap(handler)
 	handler = httpx.Recover(handler)
 	handler = httpx.Log(handler)
 	handler = httpx.SecurityHeaders(handler)
@@ -132,6 +146,16 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 	// 故意不查数据库：数据库故障应表现为受保护接口不可用，
 	// 而不是把容器判死重启，也不是把已登录用户判为会话失效。
 	httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *server) ready(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if s.deps.DB == nil || s.deps.DB.PingContext(ctx) != nil {
+		httpx.PermanentFailure(w)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
 type loginRequest struct {

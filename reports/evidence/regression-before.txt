@@ -1,0 +1,61 @@
+=== RUN   TestSubmitRollbackWhenQueueFails
+2026/12/07 12:47:29 INFO 迁移已应用 file=001_init.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=002_kb_chunks.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=003_refresh_tokens.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=004_platform.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=005_assignments.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=006_jobs.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=007_fulltext.sql
+    submission_integration_test.go:39: orphan submissions after rollback: 1
+--- FAIL: TestSubmitRollbackWhenQueueFails (0.39s)
+=== RUN   TestConcurrentIdenticalSubmissions
+2026/12/07 12:47:30 INFO 迁移已应用 file=001_init.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=002_kb_chunks.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=003_refresh_tokens.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=004_platform.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=005_assignments.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=006_jobs.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=007_fulltext.sql
+    submission_integration_test.go:50: duplicate job: 2 != 10
+    submission_integration_test.go:50: duplicate job: 7 != 10
+    submission_integration_test.go:50: duplicate job: 1 != 10
+    submission_integration_test.go:50: duplicate job: 13 != 10
+    submission_integration_test.go:50: duplicate job: 3 != 10
+    submission_integration_test.go:50: duplicate job: 8 != 10
+    submission_integration_test.go:50: duplicate job: 5 != 10
+    submission_integration_test.go:50: duplicate job: 14 != 10
+    submission_integration_test.go:50: duplicate job: 9 != 10
+    submission_integration_test.go:50: duplicate job: 16 != 10
+    submission_integration_test.go:50: duplicate job: 6 != 10
+    submission_integration_test.go:50: duplicate job: 15 != 10
+    submission_integration_test.go:50: duplicate job: 20 != 10
+    submission_integration_test.go:50: duplicate job: 17 != 10
+    submission_integration_test.go:50: duplicate job: 4 != 10
+    submission_integration_test.go:50: duplicate job: 12 != 10
+    submission_integration_test.go:50: duplicate job: 11 != 10
+    submission_integration_test.go:50: duplicate job: 18 != 10
+    submission_integration_test.go:50: duplicate job: 19 != 10
+    submission_integration_test.go:51: want one job, got 20
+--- FAIL: TestConcurrentIdenticalSubmissions (0.12s)
+=== RUN   TestFailedOverwriteKeepsPreviousAnswer
+2026/12/07 12:47:30 INFO 迁移已应用 file=001_init.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=002_kb_chunks.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=003_refresh_tokens.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=004_platform.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=005_assignments.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=006_jobs.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=007_fulltext.sql
+    submission_integration_test.go:60: failed transaction overwrote answer: "replacement"
+--- FAIL: TestFailedOverwriteKeepsPreviousAnswer (0.09s)
+=== RUN   TestSubmissionAuthorization
+2026/12/07 12:47:30 INFO 迁移已应用 file=001_init.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=002_kb_chunks.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=003_refresh_tokens.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=004_platform.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=005_assignments.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=006_jobs.sql
+2026/12/07 12:47:30 INFO 迁移已应用 file=007_fulltext.sql
+--- PASS: TestSubmissionAuthorization (0.09s)
+FAIL
+FAIL	campusclaw/backend/internal/assignments	1.127s
+FAIL

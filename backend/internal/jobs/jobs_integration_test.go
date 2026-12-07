@@ -4,11 +4,11 @@
 package jobs
 
 import (
+	"campusclaw/backend/internal/testdb"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -16,16 +16,7 @@ import (
 
 func openTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("JOBS_TEST_DSN")
-	if dsn == "" {
-		t.Skip("JOBS_TEST_DSN 未设置，跳过队列集成测试")
-	}
-	db, err := sql.Open("mysql", dsn)
-	if err != nil {
-		t.Fatalf("打开测试库失败: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
-	return db
+	return testdb.Open(t)
 }
 
 func cleanupRow(t *testing.T, db *sql.DB, dedupe string) {

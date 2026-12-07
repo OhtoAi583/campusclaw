@@ -1,0 +1,18 @@
+groups:
+  - name: campusclaw
+    rules:
+      - alert: SkillErrorRate
+        expr: sum by (skill) (rate(skill_invocations_total{status="error"}[5m])) / clamp_min(sum by (skill) (rate(skill_invocations_total[5m])), 0.001) > 0.01
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Skill {{ $labels.skill }} error rate exceeds 1% for 5 minutes'
+          action: 'Inspect the CampusClaw dashboard and grading audit; retry only after the cause is fixed.'
+      - alert: CampusClawUnavailable
+        expr: up{job="campusclaw"} == 0 or grading_queue_depth < 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: API or database unavailable

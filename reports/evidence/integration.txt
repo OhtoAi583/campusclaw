@@ -1,0 +1,132 @@
+=== RUN   TestParseGrading
+=== RUN   TestParseGrading/标准输出
+=== RUN   TestParseGrading/半角冒号
+=== RUN   TestParseGrading/允许空格
+=== RUN   TestParseGrading/满分与零分
+=== RUN   TestParseGrading/越界分数
+=== RUN   TestParseGrading/无分数行
+=== RUN   TestParseGrading/分数行不在首行
+=== RUN   TestParseGrading/空输出
+=== RUN   TestParseGrading/首行带前后空白
+--- PASS: TestParseGrading (0.00s)
+    --- PASS: TestParseGrading/标准输出 (0.00s)
+    --- PASS: TestParseGrading/半角冒号 (0.00s)
+    --- PASS: TestParseGrading/允许空格 (0.00s)
+    --- PASS: TestParseGrading/满分与零分 (0.00s)
+    --- PASS: TestParseGrading/越界分数 (0.00s)
+    --- PASS: TestParseGrading/无分数行 (0.00s)
+    --- PASS: TestParseGrading/分数行不在首行 (0.00s)
+    --- PASS: TestParseGrading/空输出 (0.00s)
+    --- PASS: TestParseGrading/首行带前后空白 (0.00s)
+=== RUN   TestParseGradingFailureKeepsRaw
+--- PASS: TestParseGradingFailureKeepsRaw (0.00s)
+=== RUN   TestLateGradingCannotOverwriteResubmission
+2026/12/07 12:51:12 INFO 迁移已应用 file=001_init.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=002_kb_chunks.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=003_refresh_tokens.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=004_platform.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=005_assignments.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=006_jobs.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=007_fulltext.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=008_submission_revision.sql
+2026/12/07 12:51:12 INFO 平台种子数据已就绪 apps=6 templates=6 skills=6
+--- PASS: TestLateGradingCannotOverwriteResubmission (0.24s)
+=== RUN   TestTeacherScoreSurvivesResubmission
+2026/12/07 12:51:12 INFO 迁移已应用 file=001_init.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=002_kb_chunks.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=003_refresh_tokens.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=004_platform.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=005_assignments.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=006_jobs.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=007_fulltext.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=008_submission_revision.sql
+--- PASS: TestTeacherScoreSurvivesResubmission (0.15s)
+=== RUN   TestSubmitRollbackWhenQueueFails
+2026/12/07 12:51:12 INFO 迁移已应用 file=001_init.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=002_kb_chunks.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=003_refresh_tokens.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=004_platform.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=005_assignments.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=006_jobs.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=007_fulltext.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=008_submission_revision.sql
+--- PASS: TestSubmitRollbackWhenQueueFails (0.11s)
+=== RUN   TestConcurrentIdenticalSubmissions
+2026/12/07 12:51:12 INFO 迁移已应用 file=001_init.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=002_kb_chunks.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=003_refresh_tokens.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=004_platform.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=005_assignments.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=006_jobs.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=007_fulltext.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=008_submission_revision.sql
+--- PASS: TestConcurrentIdenticalSubmissions (0.13s)
+=== RUN   TestFailedOverwriteKeepsPreviousAnswer
+2026/12/07 12:51:12 INFO 迁移已应用 file=001_init.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=002_kb_chunks.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=003_refresh_tokens.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=004_platform.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=005_assignments.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=006_jobs.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=007_fulltext.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=008_submission_revision.sql
+--- PASS: TestFailedOverwriteKeepsPreviousAnswer (0.12s)
+=== RUN   TestSubmissionAuthorization
+2026/12/07 12:51:12 INFO 迁移已应用 file=001_init.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=002_kb_chunks.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=003_refresh_tokens.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=004_platform.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=005_assignments.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=006_jobs.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=007_fulltext.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=008_submission_revision.sql
+--- PASS: TestSubmissionAuthorization (0.11s)
+PASS
+ok  	campusclaw/backend/internal/assignments	4.278s
+=== RUN   TestHTTPAuthorizationAndIsolation
+2026/12/07 12:51:12 INFO 迁移已应用 file=001_init.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=002_kb_chunks.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=003_refresh_tokens.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=004_platform.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=005_assignments.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=006_jobs.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=007_fulltext.sql
+2026/12/07 12:51:12 INFO 迁移已应用 file=008_submission_revision.sql
+2026/12/07 12:51:12 INFO 平台种子数据已就绪 apps=6 templates=6 skills=6
+2026/12/07 12:51:12 INFO http method=GET path=/api/assignments status=401 duration_ms=0
+2026/12/07 12:51:12 INFO http method=POST path=/api/assignments status=403 duration_ms=0
+2026/12/07 12:51:12 INFO http method=GET path=/api/audit status=403 duration_ms=0
+2026/12/07 12:51:12 INFO http method=PATCH path=/api/apps/kb-qa status=403 duration_ms=0
+2026/12/07 12:51:12 INFO http method=POST path=/api/search status=400 duration_ms=0
+2026/12/07 12:51:12 INFO http method=POST path=/api/login status=401 duration_ms=1
+2026/12/07 12:51:12 WARN 拒绝跨班访问 material_id=1 material_class_id=1 session_class_id=2 user_id=3
+2026/12/07 12:51:12 INFO http method=GET path=/api/materials/1 status=404 duration_ms=0
+2026/12/07 12:51:12 INFO http method=GET path=/api/materials/999999 status=404 duration_ms=0
+2026/12/07 12:51:12 INFO 检索 user_id=3 class_id=2 mode=keyword query_chars=9 candidates=1 results=1 duration_ms=0
+2026/12/07 12:51:12 INFO http method=POST path=/api/search status=200 duration_ms=0
+    acceptance_integration_test.go:127: keyword leaked class A knowledge: {"query":"导入环节的设计意图","class_id":2,"count":1,"mode":"keyword","items":[{"material_id":2,"material_title":"B班·教研材料示例：数学课堂练习设计","original_name":"B班-数学课堂练习设计.md","chunk_index":0,"start_offset":0,"end_offset":303,"content":"# B班 数学课堂练习设计\n\n本设计面向六年级分数单元，练习课 40 分钟，目标是巩固分数四则运算并养成验算习惯。\n\n## 练习目标\n\n- 能正确完成分数四则运算，并说明每一步的依据。\n- 能主动使用估算与逆运算进行验算。\n\n## 练习结构\n\n| 层级 | 题量 | 说明 |\n| --- | --- | --- |\n| 基础 | 8 | 直接计算，限时完成 |\n| 提升 | 4 | 简单应用题，先画图再列式 |\n| 拓展 | 2 | 开放题，鼓励多种解法 |\n\n## 验算习惯的培养\n\n每道提升题做完后必须写一行验算；教师抽查验算过程而不是只看答案，\n连续两周坚持后，把验算从「要求」变成「习惯」。\n\n","score":0.031219376251101494}]}
+--- FAIL: TestHTTPAuthorizationAndIsolation (0.25s)
+=== RUN   TestHTTPPerformance
+    acceptance_integration_test.go:156: set RUN_BENCH=1
+--- SKIP: TestHTTPPerformance (0.00s)
+=== RUN   TestValidateTemplatePlaceholders
+=== RUN   TestValidateTemplatePlaceholders/user_里带_question
+=== RUN   TestValidateTemplatePlaceholders/system_里带_question
+=== RUN   TestValidateTemplatePlaceholders/都不带
+=== RUN   TestValidateTemplatePlaceholders/空模板
+--- PASS: TestValidateTemplatePlaceholders (0.00s)
+    --- PASS: TestValidateTemplatePlaceholders/user_里带_question (0.00s)
+    --- PASS: TestValidateTemplatePlaceholders/system_里带_question (0.00s)
+    --- PASS: TestValidateTemplatePlaceholders/都不带 (0.00s)
+    --- PASS: TestValidateTemplatePlaceholders/空模板 (0.00s)
+=== RUN   TestParseSkillMetaFrontmatter
+--- PASS: TestParseSkillMetaFrontmatter (0.00s)
+=== RUN   TestParseSkillMetaHeadingFallback
+--- PASS: TestParseSkillMetaHeadingFallback (0.00s)
+=== RUN   TestParseSkillMetaFallbackToFilename
+--- PASS: TestParseSkillMetaFallbackToFilename (0.00s)
+=== RUN   TestSlug
+--- PASS: TestSlug (0.00s)
+FAIL
+FAIL	campusclaw/backend/internal/server	3.649s
+FAIL

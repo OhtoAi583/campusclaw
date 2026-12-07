@@ -139,8 +139,13 @@ func run() error {
 		},
 		MaxAttempts:  3,
 		PollInterval: 500 * time.Millisecond,
+		OnFailure: func(ctx context.Context, payload json.RawMessage, cause error) {
+			var p jobs.GradingPayload
+			if json.Unmarshal(payload, &p) == nil {
+				assignmentService.FailJob(ctx, p)
+			}
+		},
 	}
-	go worker.Run(ctx)
 
 	api := server.New(server.Deps{
 		Config:   cfg,
@@ -167,6 +172,7 @@ func run() error {
 		Queue:       jobQueue,
 		Audit:       auditRecorder,
 	})
+	go worker.Run(ctx)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,

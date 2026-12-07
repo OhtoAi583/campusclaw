@@ -15,6 +15,7 @@ import (
 	"campusclaw/backend/internal/chat"
 	"campusclaw/backend/internal/jobs"
 	"campusclaw/backend/internal/llm"
+	"campusclaw/backend/internal/observability"
 	"campusclaw/backend/internal/platform"
 	"campusclaw/backend/internal/search"
 )
@@ -73,6 +74,7 @@ type Submission struct {
 	AIFeedback   string     `json:"ai_feedback,omitempty"`
 	Explanation  string     `json:"explanation,omitempty"`
 	SubmittedAt  time.Time  `json:"submitted_at"`
+	Revision     int64      `json:"revision"`
 	// 教师视角附加：学生登录名与作业标题。
 	StudentName     string `json:"student_name,omitempty"`
 	AssignmentTitle string `json:"assignment_title,omitempty"`
@@ -93,6 +95,7 @@ type Service struct {
 	PassScore   int
 	ContextTopK int
 	Now         func() time.Time // 可注入，便于测试截止语义
+	Metrics     *observability.Metrics
 }
 
 // CreateAssignment 由本班教师创建一份作业；截止时间必须是未来时刻。
@@ -134,10 +137,13 @@ func (s *Service) scanAssignmentErr(session auth.Session, id int64, err error) e
 // ListAssignments 返回本班全部作业；教师附带提交数，学生附带自己的状态与分数。
 func (s *Service) ListAssignments(ctx context.Context, session auth.Session) ([]Assignment, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT a.id, a.class_id, a.title, a.prompt, a.deadline, a.created_by, a.created_at
+		SELECT a.id, a.class_id, a.title, a.prompt, a.deadline, a.created_by, a.created_at,
+		       CASE WHEN ? THEN (SELECT COUNT(*) FROM submissions n WHERE n.assignment_id = a.id) ELSE 0 END,
+		       COALESCE(mine.status,''), mine.ai_score, mine.score
 		FROM assignments a
+		LEFT JOIN submissions mine ON mine.assignment_id = a.id AND mine.student_id = ?
 		WHERE a.class_id = ?
-		ORDER BY a.deadline DESC, a.id DESC`, session.ClassID)
+		ORDER BY a.deadline DESC, a.id DESC`, session.Role == "teacher", session.UserID, session.ClassID)
 	if err != nil {
 		return nil, fmt.Errorf("读取作业列表失败: %w", err)
 	}
@@ -145,44 +151,25 @@ func (s *Service) ListAssignments(ctx context.Context, session auth.Session) ([]
 	var out []Assignment
 	for rows.Next() {
 		var a Assignment
-		if err := rows.Scan(&a.ID, &a.ClassID, &a.Title, &a.Prompt, &a.Deadline, &a.CreatedBy, &a.CreatedAt); err != nil {
+		var aiScore, score sql.NullInt64
+		if err := rows.Scan(&a.ID, &a.ClassID, &a.Title, &a.Prompt, &a.Deadline, &a.CreatedBy, &a.CreatedAt,
+			&a.SubmissionCount, &a.MyStatus, &aiScore, &score); err != nil {
 			return nil, err
+		}
+		if session.Role == "student" {
+			if score.Valid {
+				n := int(score.Int64)
+				a.MyScore = &n
+			} else if aiScore.Valid {
+				n := int(aiScore.Int64)
+				a.MyScore = &n
+			}
 		}
 		a.Closed = !a.Deadline.After(s.now())
 		out = append(out, a)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-	if session.Role == "teacher" {
-		for i := range out {
-			_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM submissions WHERE assignment_id = ?`, out[i].ID).
-				Scan(&out[i].SubmissionCount)
-		}
-		return out, nil
-	}
-	// 学生视角：逐份挂上自己的提交快照（教师分优先，其次 AI 分）。
-	for i := range out {
-		var (
-			status         sql.NullString
-			aiScore, score sql.NullInt64
-		)
-		err := s.DB.QueryRowContext(ctx, `
-			SELECT status, ai_score, score
-			FROM submissions WHERE assignment_id = ? AND student_id = ?`, out[i].ID, session.UserID).
-			Scan(&status, &aiScore, &score)
-		if err != nil {
-			continue
-		}
-		out[i].MyStatus = status.String
-		switch {
-		case score.Valid:
-			n := int(score.Int64)
-			out[i].MyScore = &n
-		case aiScore.Valid:
-			n := int(aiScore.Int64)
-			out[i].MyScore = &n
-		}
 	}
 	return out, nil
 }
@@ -197,26 +184,58 @@ func (s *Service) Submit(ctx context.Context, session auth.Session, assignmentID
 	if !a.Deadline.After(s.now().Add(-deadlineGrace)) {
 		return Submission{}, 0, ErrDeadlinePassed
 	}
-	// 覆盖重交：唯一键冲突时更新作答并把 AI 批改列置空（教师改分保留）。
-	_, err = s.DB.ExecContext(ctx, `
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Submission{}, 0, err
+	}
+	defer tx.Rollback()
+	// The unique row serializes concurrent requests without holding a lock during LLM calls.
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO submissions (assignment_id, student_id, content, status, submitted_at, updated_at)
 		VALUES (?, ?, ?, 'grading', ?, ?)
-		ON DUPLICATE KEY UPDATE
-			content = VALUES(content), status = 'grading',
-			ai_score = NULL, ai_feedback = NULL, explanation = NULL,
-			submitted_at = VALUES(submitted_at), updated_at = VALUES(updated_at)`,
+		ON DUPLICATE KEY UPDATE id = id`,
 		assignmentID, session.UserID, content, s.now().UTC(), s.now().UTC())
 	if err != nil {
 		return Submission{}, 0, fmt.Errorf("写入提交失败: %w", err)
 	}
-	// 队列幂等：同一（作业, 学生, 轮次）不重复入队；重交产生新轮次。
-	dedupe := fmt.Sprintf("grading:%d:%d:%d", assignmentID, session.UserID, s.now().UnixNano())
-	jobID, _, err := s.Queue.Enqueue(ctx, "grading", jobs.GradingPayload{
-		AssignmentID: assignmentID, StudentID: session.UserID, ClassID: session.ClassID,
+	var submissionID, revision int64
+	var previous string
+	if err := tx.QueryRowContext(ctx, `SELECT id, content, revision FROM submissions
+		WHERE assignment_id = ? AND student_id = ? FOR UPDATE`, assignmentID, session.UserID).
+		Scan(&submissionID, &previous, &revision); err != nil {
+		return Submission{}, 0, err
+	}
+	if previous == content {
+		var existing int64
+		var status string
+		err := tx.QueryRowContext(ctx, `SELECT id,status FROM jobs WHERE dedupe_key = ?`,
+			fmt.Sprintf("grading:%d:%d:%d", assignmentID, session.UserID, revision)).Scan(&existing, &status)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return Submission{}, 0, err
+		}
+		if err == nil && status != "failed" {
+			if err := tx.Commit(); err != nil {
+				return Submission{}, 0, err
+			}
+			sub, err := s.getSubmission(ctx, assignmentID, session.UserID)
+			return sub, existing, err
+		}
+	}
+	revision++
+	if _, err := tx.ExecContext(ctx, `UPDATE submissions SET content = ?, revision = ?, status = 'grading',
+		ai_score = NULL, ai_feedback = NULL, explanation = NULL, submitted_at = ?, updated_at = ? WHERE id = ?`,
+		content, revision, s.now().UTC(), s.now().UTC(), submissionID); err != nil {
+		return Submission{}, 0, err
+	}
+	dedupe := fmt.Sprintf("grading:%d:%d:%d", assignmentID, session.UserID, revision)
+	jobID, _, err := s.Queue.EnqueueTx(ctx, tx, "grading", jobs.GradingPayload{
+		AssignmentID: assignmentID, StudentID: session.UserID, ClassID: session.ClassID, Revision: revision,
 	}, dedupe)
 	if err != nil {
-		// 提交已经落库，入队失败属于真正的服务端问题。
 		return Submission{}, 0, fmt.Errorf("批改任务入队失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return Submission{}, 0, err
 	}
 	sub, err := s.getSubmission(ctx, assignmentID, session.UserID)
 	return sub, jobID, err
@@ -225,21 +244,25 @@ func (s *Service) Submit(ctx context.Context, session auth.Session, assignmentID
 // GradeSubmission 用「作业批改」技能对一份提交评分；worker 与手动重批共用。
 // 错误分两类：技能停用 / 输出无法解析 → 标记批改失败并用 TerminalError 包装（不重试）；
 // 网关类错误不改提交状态，交给队列重试。
-func (s *Service) GradeSubmission(ctx context.Context, p jobs.GradingPayload) error {
+func (s *Service) GradeSubmission(ctx context.Context, p jobs.GradingPayload) (retErr error) {
+	sub, err := s.getSubmission(ctx, p.AssignmentID, p.StudentID)
+	if err != nil {
+		return jobs.TerminalError{Err: err}
+	}
+	if sub.Revision != p.Revision {
+		return nil
+	}
+	defer func() { s.Metrics.Skill("assignment-grading", retErr) }()
 	skill, err := s.Platform.GetSkill(ctx, "assignment-grading")
 	if err != nil {
 		return jobs.TerminalError{Err: fmt.Errorf("读取批改技能失败: %w", err)}
 	}
 	if !skill.Enabled {
-		s.markGradingFailed(ctx, p.AssignmentID, p.StudentID, "批改技能已停用，待教师启用后重批")
+		s.markGradingFailed(ctx, p, "批改技能已停用，待教师启用后重批")
 		s.Audit.Record(ctx, audit.Entry{ActorID: p.StudentID, Role: "worker", ClassID: p.ClassID,
 			Action: "grading.failed", Resource: fmt.Sprintf("assignment:%d", p.AssignmentID), Result: audit.ResultFailed,
 			Detail: map[string]string{"reason": "skill_disabled"}})
 		return jobs.TerminalError{Err: ErrSkillDisabled}
-	}
-	sub, err := s.getSubmission(ctx, p.AssignmentID, p.StudentID)
-	if err != nil {
-		return jobs.TerminalError{Err: fmt.Errorf("读取提交失败: %w", err)}
 	}
 	a, err := s.getAssignmentRaw(ctx, p.AssignmentID, p.ClassID)
 	if err != nil {
@@ -277,8 +300,7 @@ func (s *Service) GradeSubmission(ctx context.Context, p jobs.GradingPayload) er
 	if err != nil {
 		_, _ = chat.SaveCall(ctx, s.DB, platform.App{ID: "grading"}, p.StudentID, p.ClassID, convID, "error",
 			reqBody, respBody, latency, 0, 0, len(hits), len([]rune(contextText)), len([]rune(body)), nil)
-		// 网关错误可重试；队列会先回 pending，到达上限才 failed——提交先落失败态，前端可见。
-		s.markGradingFailed(ctx, p.AssignmentID, p.StudentID, "")
+		// Keep grading while retryable; the worker marks failure only after exhaustion.
 		s.Audit.Record(ctx, audit.Entry{ActorID: p.StudentID, Role: "worker", ClassID: p.ClassID,
 			Action: "grading.failed", Resource: fmt.Sprintf("assignment:%d", p.AssignmentID), Result: audit.ResultFailed,
 			Detail: map[string]string{"reason": "gateway"}})
@@ -290,17 +312,21 @@ func (s *Service) GradeSubmission(ctx context.Context, p jobs.GradingPayload) er
 	raw := strings.TrimSpace(resp.Choices[0].Message.Content)
 	score, feedback, ok := ParseGrading(raw)
 	if !ok {
-		s.markGradingFailed(ctx, p.AssignmentID, p.StudentID, raw)
+		s.markGradingFailed(ctx, p, raw)
 		s.Audit.Record(ctx, audit.Entry{ActorID: p.StudentID, Role: "worker", ClassID: p.ClassID,
 			Action: "grading.failed", Resource: fmt.Sprintf("assignment:%d", p.AssignmentID), Result: audit.ResultFailed,
 			Detail: map[string]string{"reason": "unparseable_score"}})
 		return jobs.TerminalError{Err: ErrGradingFailed}
 	}
-	if _, err := s.DB.ExecContext(ctx, `
+	res, err := s.DB.ExecContext(ctx, `
 		UPDATE submissions SET status = 'graded', ai_score = ?, ai_feedback = ?, updated_at = ?
-		WHERE assignment_id = ? AND student_id = ?`,
-		score, feedback, s.now().UTC(), p.AssignmentID, p.StudentID); err != nil {
+		WHERE assignment_id = ? AND student_id = ? AND revision = ?`,
+		score, feedback, s.now().UTC(), p.AssignmentID, p.StudentID, p.Revision)
+	if err != nil {
 		return fmt.Errorf("写回批改结果失败: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
 	}
 	s.Audit.Record(ctx, audit.Entry{ActorID: p.StudentID, Role: "worker", ClassID: p.ClassID,
 		Action: "grading.done", Resource: fmt.Sprintf("assignment:%d", p.AssignmentID), Result: audit.ResultOK,
@@ -320,14 +346,19 @@ func (s *Service) getAssignmentRaw(ctx context.Context, id, classID int64) (rawA
 }
 
 // markGradingFailed 把提交置为批改失败；feedback 为空时只改状态。
-func (s *Service) markGradingFailed(ctx context.Context, assignmentID, studentID int64, feedback string) {
+func (s *Service) markGradingFailed(ctx context.Context, p jobs.GradingPayload, feedback string) {
 	if feedback == "" {
 		_, _ = s.DB.ExecContext(ctx, `UPDATE submissions SET status = 'grading_failed', updated_at = ?
-			WHERE assignment_id = ? AND student_id = ?`, time.Now().UTC(), assignmentID, studentID)
+			WHERE assignment_id = ? AND student_id = ? AND revision = ?`, time.Now().UTC(), p.AssignmentID, p.StudentID, p.Revision)
 		return
 	}
 	_, _ = s.DB.ExecContext(ctx, `UPDATE submissions SET status = 'grading_failed', ai_feedback = ?, updated_at = ?
-		WHERE assignment_id = ? AND student_id = ?`, feedback, time.Now().UTC(), assignmentID, studentID)
+		WHERE assignment_id = ? AND student_id = ? AND revision = ?`, feedback, time.Now().UTC(), p.AssignmentID, p.StudentID, p.Revision)
+}
+
+// FailJob completes the submission state after a terminal error or exhausted retries.
+func (s *Service) FailJob(ctx context.Context, p jobs.GradingPayload) {
+	s.markGradingFailed(ctx, p, "")
 }
 
 // Grade 由本班教师改分；分数必须在 0–100。
@@ -350,7 +381,8 @@ func (s *Service) Grade(ctx context.Context, session auth.Session, submissionID 
 }
 
 // Explain 为低于判错阈值的提交生成（或返回缓存的）错题讲解。
-func (s *Service) Explain(ctx context.Context, session auth.Session, submissionID int64) (string, error) {
+func (s *Service) Explain(ctx context.Context, session auth.Session, submissionID int64) (text string, retErr error) {
+	defer func() { s.Metrics.Skill("mistake-explain", retErr) }()
 	skill, err := s.Platform.GetSkill(ctx, "mistake-explain")
 	if err != nil {
 		return "", fmt.Errorf("读取讲解技能失败: %w", err)
@@ -414,7 +446,7 @@ func (s *Service) Explain(ctx context.Context, session auth.Session, submissionI
 	_, _ = chat.SaveCall(ctx, s.DB, platform.App{ID: "grading"}, session.UserID, session.ClassID, convID, "ok",
 		reqBody, respBody, latency, 0, 0, len(hits), len([]rune(contextText)), len([]rune(body)), nil)
 
-	text := strings.TrimSpace(resp.Choices[0].Message.Content)
+	text = strings.TrimSpace(resp.Choices[0].Message.Content)
 	_, err = s.DB.ExecContext(ctx, `UPDATE submissions SET explanation = ?, updated_at = ? WHERE id = ?`,
 		text, s.now().UTC(), sub.ID)
 	if err != nil {
@@ -431,7 +463,7 @@ func (s *Service) ListSubmissions(ctx context.Context, session auth.Session, ass
 	}
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT s.id, s.assignment_id, s.student_id, s.content, s.status,
-		       s.score, s.graded_by, s.graded_at, s.ai_score, COALESCE(s.ai_feedback, ''), COALESCE(s.explanation, ''), s.submitted_at,
+		       s.score, s.graded_by, s.graded_at, s.ai_score, COALESCE(s.ai_feedback, ''), COALESCE(s.explanation, ''), s.submitted_at, s.revision,
 		       u.username
 		FROM submissions s JOIN users u ON u.id = s.student_id
 		WHERE s.assignment_id = ?
@@ -473,7 +505,7 @@ func (s *Service) GetMySubmission(ctx context.Context, session auth.Session, ass
 func (s *Service) submissionByID(ctx context.Context, session auth.Session, id int64) (Submission, error) {
 	row := s.DB.QueryRowContext(ctx, `
 		SELECT s.id, s.assignment_id, s.student_id, s.content, s.status,
-		       s.score, s.graded_by, s.graded_at, s.ai_score, COALESCE(s.ai_feedback, ''), COALESCE(s.explanation, ''), s.submitted_at,
+		       s.score, s.graded_by, s.graded_at, s.ai_score, COALESCE(s.ai_feedback, ''), COALESCE(s.explanation, ''), s.submitted_at, s.revision,
 		       u.username
 		FROM submissions s JOIN assignments a ON a.id = s.assignment_id JOIN users u ON u.id = s.student_id
 		WHERE s.id = ? AND a.class_id = ?`, id, session.ClassID)
@@ -492,7 +524,7 @@ func (s *Service) submissionByID(ctx context.Context, session auth.Session, id i
 func (s *Service) getSubmission(ctx context.Context, assignmentID, studentID int64) (Submission, error) {
 	row := s.DB.QueryRowContext(ctx, `
 		SELECT s.id, s.assignment_id, s.student_id, s.content, s.status,
-		       s.score, s.graded_by, s.graded_at, s.ai_score, COALESCE(s.ai_feedback, ''), COALESCE(s.explanation, ''), s.submitted_at,
+		       s.score, s.graded_by, s.graded_at, s.ai_score, COALESCE(s.ai_feedback, ''), COALESCE(s.explanation, ''), s.submitted_at, s.revision,
 		       (SELECT username FROM users WHERE id = s.student_id)
 		FROM submissions s WHERE s.assignment_id = ? AND s.student_id = ?`, assignmentID, studentID)
 	sub, err := s.scanSubmissionRow(row)
@@ -523,7 +555,7 @@ func (s *Service) scanSubmission(rows *sql.Rows) (Submission, error) {
 		gradedBy sql.NullInt64
 	)
 	err := rows.Scan(&sub.ID, &sub.AssignmentID, &sub.StudentID, &sub.Content, &sub.Status,
-		&score, &gradedBy, &gradedAt, &aiScore, &sub.AIFeedback, &sub.Explanation, &sub.SubmittedAt, &sub.StudentName)
+		&score, &gradedBy, &gradedAt, &aiScore, &sub.AIFeedback, &sub.Explanation, &sub.SubmittedAt, &sub.Revision, &sub.StudentName)
 	if err != nil {
 		return Submission{}, err
 	}
@@ -556,7 +588,7 @@ func (s *Service) scanSubmissionRow(row *sql.Row) (Submission, error) {
 		gradedBy sql.NullInt64
 	)
 	err := row.Scan(&sub.ID, &sub.AssignmentID, &sub.StudentID, &sub.Content, &sub.Status,
-		&score, &gradedBy, &gradedAt, &aiScore, &sub.AIFeedback, &sub.Explanation, &sub.SubmittedAt, &sub.StudentName)
+		&score, &gradedBy, &gradedAt, &aiScore, &sub.AIFeedback, &sub.Explanation, &sub.SubmittedAt, &sub.Revision, &sub.StudentName)
 	if err != nil {
 		return Submission{}, err
 	}
