@@ -8,7 +8,9 @@ command -v gitleaks >/dev/null
 # Scan the current tracked and new nonignored files, including uncommitted fixes.
 scan_dir="$(mktemp -d)"
 trap 'rm -rf "$scan_dir"' EXIT
-git ls-files --cached --others --exclude-standard -z | tar --null -T - -cf - | tar -xf - -C "$scan_dir"
+git ls-files --cached --others --exclude-standard -z | while IFS= read -r -d '' file; do
+  if [ -f "$file" ]; then printf '%s\0' "$file"; fi
+done | tar --null -T - -cf - | tar -xf - -C "$scan_dir"
 gitleaks dir "$scan_dir" --redact=100 --no-banner
 (cd backend && govulncheck ./...)
 (cd frontend && npm audit --audit-level=high)

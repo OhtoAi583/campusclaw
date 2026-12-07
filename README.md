@@ -167,7 +167,7 @@ curl -s -b cookie.jar http://localhost:8080/api/llm-calls/1 | python3 -m json.to
 ## 作业主线（迭代 4）
 
 - 教师发布作业（标题 / 要求 / 截止时间）；学生截止前提交或覆盖重交（唯一键 `assignment_id+student_id`，
-  重交重置 AI 批改、教师改分保留），同步触发 AI 批改：「作业批改」技能 + 本班知识库上下文。
+  重交重置 AI 批改、教师改分保留），在同一事务内加入异步批改队列：「作业批改」技能 + 本班知识库上下文。
 - 批改输出严格按 `分数：N`（首行）+ 评语；**解析不出分数不落 `ai_score`**，状态记 `grading_failed` 供人工处理——
   宁可暴露失败，不接受模型声称完成。
 - 教师可改分（覆盖 AI 分、记录改分人）；有效分数 = 教师分（若有）否则 AI 分。
@@ -197,7 +197,7 @@ curl -s -b cookie.jar http://localhost:8080/api/llm-calls/1 | python3 -m json.to
 | 削峰 | `jobs` 表缓冲突发提交 | 队列深度缓冲 |
 | 可靠 | 行持久化，重启不丢 | 消息持久化 |
 | 重试 | attempts ≤ 3 回 pending，final → failed | retry / DLQ |
-| 幂等消费 | 以（作业， 学生）重写批改列；dedupe_key 唯一约束防重复入队 | exactly-once 语义（业务层实现） |
+| 幂等消费 | 相同内容复用当前任务；按提交 revision 条件写回，旧结果不能覆盖新答案 | 不承诺外部模型只调用一次 |
 | 有序性 | id 自增 + 单消费者循环 | 分区有序 |
 
 前端轮询 `GET /api/jobs/{id}`（1s × 至 45s），完成自动回显分数与评语。

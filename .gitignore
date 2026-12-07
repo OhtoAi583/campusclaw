@@ -1,6 +1,7 @@
 # 真实密钥与本地配置
 .env
 .env.local
+.local-demo/
 
 # 运行期数据
 logs/

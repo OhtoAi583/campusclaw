@@ -106,6 +106,31 @@ func TestHTTPAuthorizationAndIsolation(t *testing.T) {
 	call(t, srv.URL, "PATCH", "/api/apps/kb-qa", c["student_a1"], map[string]any{}, 403)
 	call(t, srv.URL, "POST", "/api/search", c["student_a1"], map[string]any{"query": "", "top_k": 3}, 400)
 	call(t, srv.URL, "POST", "/api/login", "", map[string]string{"username": "' OR 1=1 --", "password": "bad"}, 401)
+	result, err := deps.DB.Exec(`INSERT INTO llm_calls
+		(app_id,user_id,class_id,conversation_id,model,status,request_json,response_json,tools_json)
+		VALUES ('kb-qa',1,1,'private-teacher-call','test','ok','{}','{}','[]')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callID, err := result.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range []string{"student_a1", "student_b1"} {
+		hidden := call(t, srv.URL, "GET", fmt.Sprintf("/api/llm-calls/%d", callID), c[account], nil, 404)
+		absent := call(t, srv.URL, "GET", "/api/llm-calls/999999", c[account], nil, 404)
+		if !bytes.Equal(hidden, absent) {
+			t.Fatal("model call existence leaked")
+		}
+		raw := call(t, srv.URL, "GET", "/api/llm-calls?conversation_id=private-teacher-call", c[account], nil, 200)
+		var list struct {
+			Items []json.RawMessage `json:"items"`
+		}
+		if err := json.Unmarshal(raw, &list); err != nil || len(list.Items) != 0 {
+			t.Fatalf("model calls leaked to %s: %s", account, raw)
+		}
+	}
+	call(t, srv.URL, "GET", fmt.Sprintf("/api/llm-calls/%d", callID), c["teacher_a"], nil, 200)
 	var material int64
 	if err := deps.DB.QueryRow("SELECT id FROM materials WHERE class_id=1 LIMIT 1").Scan(&material); err != nil {
 		t.Fatal(err)
