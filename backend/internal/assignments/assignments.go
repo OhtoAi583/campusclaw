@@ -22,11 +22,12 @@ import (
 
 // 对外可见的错误，处理器据此映射状态码。
 var (
-	ErrNotFound       = errors.New("assignment_or_submission_not_found")
-	ErrDeadlinePassed = errors.New("deadline_passed")
-	ErrSkillDisabled  = errors.New("skill_disabled")
-	ErrNotMistaken    = errors.New("not_mistaken")
-	ErrGradingFailed  = errors.New("grading_failed")
+	ErrNotFound          = errors.New("assignment_or_submission_not_found")
+	ErrDeadlinePassed    = errors.New("deadline_passed")
+	ErrSkillDisabled     = errors.New("skill_disabled")
+	ErrNotMistaken       = errors.New("not_mistaken")
+	ErrGradingFailed     = errors.New("grading_failed")
+	ErrSubmissionChanged = errors.New("submission_changed")
 )
 
 // 截止时间之后 2 分钟内的请求视为网络抖动，不算超时提交（边界写法见 design D5）。
@@ -447,10 +448,16 @@ func (s *Service) Explain(ctx context.Context, session auth.Session, submissionI
 		reqBody, respBody, latency, 0, 0, len(hits), len([]rune(contextText)), len([]rune(body)), nil)
 
 	text = strings.TrimSpace(resp.Choices[0].Message.Content)
-	_, err = s.DB.ExecContext(ctx, `UPDATE submissions SET explanation = ?, updated_at = ? WHERE id = ?`,
-		text, s.now().UTC(), sub.ID)
+	res, err := s.DB.ExecContext(ctx, `UPDATE submissions SET explanation = ?, updated_at = ?
+		WHERE id = ? AND revision = ? AND COALESCE(score, ai_score) < ?`,
+		text, s.now().UTC(), sub.ID, sub.Revision, s.PassScore)
 	if err != nil {
 		return "", fmt.Errorf("缓存讲解失败: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return "", err
+	} else if n == 0 {
+		return "", ErrSubmissionChanged
 	}
 	return text, nil
 }

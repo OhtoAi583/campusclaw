@@ -2,7 +2,7 @@
 
 Method: requests to an actual local HTTP server backed by an isolated MySQL DB.
 Scope: unauthenticated access, student writes, cross-class material/submission/
-job access, query scope, malicious login input and readiness failure.
+job access, model-call class/owner scope, query scope, malicious login input and readiness failure.
 Criterion: 401 unauthenticated, 403 wrong role, byte-identical 404 for missing
 versus cross-class resources, 400 invalid parameters, no foreign class hits.
 

@@ -265,6 +265,8 @@ func (s *server) explainSubmission(w http.ResponseWriter, r *http.Request) {
 	}
 	text, err := s.deps.Assignments.Explain(r.Context(), session, submissionID)
 	switch {
+	case errors.Is(err, assignments.ErrSubmissionChanged):
+		httpx.Fail(w, http.StatusConflict, "submission_changed")
 	case errors.Is(err, assignments.ErrNotFound):
 		httpx.Fail(w, http.StatusNotFound, "not_found")
 	case errors.Is(err, assignments.ErrSkillDisabled):

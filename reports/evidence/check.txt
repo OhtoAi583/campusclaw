@@ -2,32 +2,32 @@ bash scripts/check.sh
 	campusclaw/backend/cmd/mcp-demo		coverage: 0.0% of statements
 	campusclaw/backend/cmd/reindex		coverage: 0.0% of statements
 	campusclaw/backend/cmd/server		coverage: 0.0% of statements
-ok  	campusclaw/backend/internal/answer	1.356s	coverage: 47.8% of statements
-ok  	campusclaw/backend/internal/assignments	4.516s	coverage: 50.7% of statements
+ok  	campusclaw/backend/internal/answer	1.469s	coverage: 47.8% of statements
+ok  	campusclaw/backend/internal/assignments	2.344s	coverage: 62.9% of statements
 	campusclaw/backend/internal/audit		coverage: 0.0% of statements
-ok  	campusclaw/backend/internal/auth	2.549s	coverage: 74.4% of statements
-ok  	campusclaw/backend/internal/chat	1.159s	coverage: 10.8% of statements
-ok  	campusclaw/backend/internal/config	1.122s	coverage: 74.1% of statements
+ok  	campusclaw/backend/internal/auth	1.843s	coverage: 74.4% of statements
+ok  	campusclaw/backend/internal/chat	1.353s	coverage: 10.8% of statements
+ok  	campusclaw/backend/internal/config	1.313s	coverage: 74.1% of statements
 	campusclaw/backend/internal/db		coverage: 0.0% of statements
 	campusclaw/backend/internal/httpx		coverage: 0.0% of statements
-ok  	campusclaw/backend/internal/jobs	3.551s	coverage: 66.0% of statements
-ok  	campusclaw/backend/internal/kb	1.154s	coverage: 58.6% of statements
+ok  	campusclaw/backend/internal/jobs	1.991s	coverage: 66.0% of statements
+ok  	campusclaw/backend/internal/kb	1.294s	coverage: 58.6% of statements
 	campusclaw/backend/internal/knowledge		coverage: 0.0% of statements
-ok  	campusclaw/backend/internal/llm	1.165s	coverage: 76.6% of statements
-ok  	campusclaw/backend/internal/materials	1.133s	coverage: 5.2% of statements
-ok  	campusclaw/backend/internal/mcp	2.088s	coverage: 74.3% of statements
-ok  	campusclaw/backend/internal/observability	1.165s	coverage: 67.6% of statements
+ok  	campusclaw/backend/internal/llm	1.326s	coverage: 76.6% of statements
+ok  	campusclaw/backend/internal/materials	1.326s	coverage: 5.2% of statements
+ok  	campusclaw/backend/internal/mcp	1.975s	coverage: 74.3% of statements
+ok  	campusclaw/backend/internal/observability	1.328s	coverage: 67.6% of statements
 	campusclaw/backend/internal/platform		coverage: 0.0% of statements
-ok  	campusclaw/backend/internal/search	1.109s	coverage: 20.5% of statements
-ok  	campusclaw/backend/internal/server	2.489s	coverage: 26.1% of statements
+ok  	campusclaw/backend/internal/search	1.314s	coverage: 20.5% of statements
+ok  	campusclaw/backend/internal/server	1.683s	coverage: 26.0% of statements
 	campusclaw/backend/internal/testdb		coverage: 0.0% of statements
-total:								(statements)			32.7%
+total:								(statements)			34.0%
 coverage auth: 74.4% >= 35%
 coverage config: 74.1% >= 65%
 coverage kb: 58.6% >= 55%
 coverage llm: 76.6% >= 65%
 coverage jobs: 66.0% >= 50%
-coverage assignments: 50.7% >= 25%
+coverage assignments: 62.9% >= 25%
 
 added 175 packages, and audited 176 packages in 1s
 
@@ -48,5 +48,5 @@ dist/index.html                   0.41 kB │ gzip:   0.30 kB
 dist/assets/index-D8zUKF-Q.css    9.71 kB │ gzip:   2.57 kB
 dist/assets/index-VVGfWPM4.js   374.09 kB │ gzip: 116.90 kB
 
-✓ built in 413ms
+✓ built in 216ms
 deployment configuration: PASS

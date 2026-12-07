@@ -55,7 +55,7 @@ func Open(ctx context.Context, cfg config.DB) (*sql.DB, error) {
 }
 
 // Migrate 按文件名顺序执行 migrations 下的建表语句。
-// 语句全部是 CREATE TABLE IF NOT EXISTS，可重复执行。
+// 建表可重复执行，增量索引和指定新增列允许对应的已存在错误。
 func Migrate(ctx context.Context, pool *sql.DB) error {
 	entries, err := fs.ReadDir(migrations, "migrations")
 	if err != nil {

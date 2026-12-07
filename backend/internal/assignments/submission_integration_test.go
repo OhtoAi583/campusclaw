@@ -122,6 +122,58 @@ func TestTeacherScoreSurvivesResubmission(t *testing.T) {
 	}
 }
 
+func TestLateExplanationCannotOverwriteResubmission(t *testing.T) {
+	s, student, id := fixture(t)
+	ctx := context.Background()
+	if err := platform.SeedPlatform(ctx, s.DB); err != nil {
+		t.Fatal(err)
+	}
+	s.Platform = platform.NewStore(s.DB)
+	s.Search = &search.Service{DB: s.DB, Embedder: kb.NewHashingEmbedder(512), TopKMax: 20, QueryMax: 200, MinScore: 0.15}
+	s.ContextTopK = 3
+	sub, _, err := s.Submit(ctx, student, id, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec("UPDATE submissions SET status='graded',ai_score=20,ai_feedback='incomplete' WHERE id=?", sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-release
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": "old explanation"}}}})
+	}))
+	defer gateway.Close()
+	defer unblock()
+	s.LLM = llm.New(gateway.URL, "test-only", 5*time.Second)
+	done := make(chan error, 1)
+	go func() { _, err := s.Explain(ctx, student, sub.ID); done <- err }()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("explanation failed before model: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("model not called")
+	}
+	if _, _, err := s.Submit(ctx, student, id, "second"); err != nil {
+		t.Fatal(err)
+	}
+	unblock()
+	if err := <-done; err != ErrSubmissionChanged {
+		t.Fatalf("want stale conflict, got %v", err)
+	}
+	current, err := s.GetSubmission(ctx, student, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Explanation != "" || current.Content != "second" {
+		t.Fatalf("stale explanation applied: %+v", current)
+	}
+}
+
 func scalar(t *testing.T, pool *sql.DB, q string) int {
 	t.Helper()
 	var n int

@@ -19,3 +19,9 @@ pauses an actual local HTTP model response, resubmits, resumes, and asserts the
 new answer is still ungraded. `TestTeacherScoreSurvivesResubmission` asserts 91
 remains the effective teacher score. The test double validates orchestration,
 not the semantic quality of a real model's answer.
+
+The same review was extended to explanation caching: a slow explanation could
+write an old answer's text after resubmission. Cache writes now require the same
+revision and a still-failing effective score. `TestLateExplanationCannotOverwriteResubmission`
+blocks the model, changes the answer, and verifies no stale text is stored;
+the caller receives a conflict instead of presenting obsolete guidance.
