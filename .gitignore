@@ -1,6 +1,7 @@
 # 真实密钥与本地配置
 .env
 .env.local
+.local-demo/
 
 # 运行期数据
 logs/
@@ -14,6 +15,9 @@ frontend/dist/
 frontend/node_modules/
 node_modules/
 *.log
+reports/evidence/coverage.out
+reports/evidence/*-raw.txt
+reports/recording/
 
 # 编辑器
 .DS_Store

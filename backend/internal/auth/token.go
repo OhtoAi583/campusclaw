@@ -56,6 +56,14 @@ func NewTokenService(db *sql.DB, secret string, accessTTL, refreshTTL time.Durat
 
 // Issue 签发一对新令牌：JWT 访问令牌 + 随机刷新令牌（刷新令牌哈希入库，可撤销）。
 func (t *TokenService) Issue(ctx context.Context, userID int64) (TokenPair, error) {
+	return t.issue(ctx, t.DB, userID)
+}
+
+type tokenWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func (t *TokenService) issue(ctx context.Context, db tokenWriter, userID int64) (TokenPair, error) {
 	now := t.now()
 	claims := TokenClaims{
 		Subject:   userID,
@@ -68,7 +76,7 @@ func (t *TokenService) Issue(ctx context.Context, userID int64) (TokenPair, erro
 		return TokenPair{}, err
 	}
 	refresh := randomHex(32)
-	if _, err := t.DB.ExecContext(ctx, `
+	if _, err := db.ExecContext(ctx, `
 		INSERT INTO refresh_tokens (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)`,
 		digestSecret(t.secret, refresh), userID, now.UTC(), now.Add(t.refreshTTL).UTC()); err != nil {
 		return TokenPair{}, fmt.Errorf("写入刷新令牌失败: %w", err)
@@ -84,11 +92,16 @@ func (t *TokenService) Issue(ctx context.Context, userID int64) (TokenPair, erro
 
 // Refresh 用刷新令牌换一对新令牌，并**轮换**旧刷新令牌（一次性使用）。
 func (t *TokenService) Refresh(ctx context.Context, refreshToken string) (TokenPair, error) {
+	tx, err := t.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return TokenPair{}, err
+	}
+	defer tx.Rollback()
 	id := digestSecret(t.secret, refreshToken)
 	var userID int64
 	var expiresAt time.Time
-	err := t.DB.QueryRowContext(ctx,
-		`SELECT user_id, expires_at FROM refresh_tokens WHERE id = ?`, id).Scan(&userID, &expiresAt)
+	err = tx.QueryRowContext(ctx,
+		`SELECT user_id, expires_at FROM refresh_tokens WHERE id = ? FOR UPDATE`, id).Scan(&userID, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TokenPair{}, ErrInvalidToken
 	}
@@ -96,13 +109,19 @@ func (t *TokenService) Refresh(ctx context.Context, refreshToken string) (TokenP
 		return TokenPair{}, fmt.Errorf("读取刷新令牌失败: %w", err)
 	}
 	if t.now().After(expiresAt) {
-		_, _ = t.DB.ExecContext(ctx, `DELETE FROM refresh_tokens WHERE id = ?`, id)
 		return TokenPair{}, ErrInvalidToken
 	}
-	if _, err := t.DB.ExecContext(ctx, `DELETE FROM refresh_tokens WHERE id = ?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM refresh_tokens WHERE id = ?`, id); err != nil {
 		return TokenPair{}, fmt.Errorf("轮换刷新令牌失败: %w", err)
 	}
-	return t.Issue(ctx, userID)
+	pair, err := t.issue(ctx, tx, userID)
+	if err != nil {
+		return TokenPair{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return TokenPair{}, err
+	}
+	return pair, nil
 }
 
 // Revoke 撤销一个刷新令牌（登出）。访问令牌是无状态的，只能等它自然过期。

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 
 	"campusclaw/backend/internal/config"
 )
@@ -55,7 +55,7 @@ func Open(ctx context.Context, cfg config.DB) (*sql.DB, error) {
 }
 
 // Migrate 按文件名顺序执行 migrations 下的建表语句。
-// 语句全部是 CREATE TABLE IF NOT EXISTS，可重复执行。
+// 建表可重复执行，增量索引和指定新增列允许对应的已存在错误。
 func Migrate(ctx context.Context, pool *sql.DB) error {
 	entries, err := fs.ReadDir(migrations, "migrations")
 	if err != nil {
@@ -76,6 +76,11 @@ func Migrate(ctx context.Context, pool *sql.DB) error {
 		}
 		for _, stmt := range splitStatements(string(script)) {
 			if _, err := pool.ExecContext(ctx, stmt); err != nil {
+				var myErr *mysql.MySQLError
+				if errors.As(err, &myErr) && (myErr.Number == 1061 || (name == "008_submission_revision.sql" && myErr.Number == 1060)) {
+					// 索引已存在（ALTER ... ADD KEY 不支持 IF NOT EXISTS），视为幂等成功。
+					continue
+				}
 				return fmt.Errorf("执行迁移 %s 失败: %w", name, err)
 			}
 		}

@@ -207,14 +207,20 @@ func (s *server) chatHandler(w http.ResponseWriter, r *http.Request) {
 
 // listLLMCalls 按会话或应用返回调用记录（不含完整报文）。
 func (s *server) listLLMCalls(w http.ResponseWriter, r *http.Request) {
+	session, ok := httpx.SessionFrom(r.Context())
+	if !ok {
+		httpx.Fail(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
 	conversation := r.URL.Query().Get("conversation_id")
 	appID := r.URL.Query().Get("app_id")
 	rows, err := s.deps.DB.QueryContext(r.Context(), `
 		SELECT id, app_id, conversation_id, model, status, latency_ms, round_index,
 		       kb_chunks, kb_chars, skill_chars, tool_rounds, created_at
 		FROM llm_calls
-		WHERE (? = '' OR conversation_id = ?) AND (? = '' OR app_id = ?)
-		ORDER BY id DESC LIMIT 50`, conversation, conversation, appID, appID)
+		WHERE class_id = ? AND (? = 'teacher' OR user_id = ?)
+		  AND (? = '' OR conversation_id = ?) AND (? = '' OR app_id = ?)
+		ORDER BY id DESC LIMIT 50`, session.ClassID, session.Role, session.UserID, conversation, conversation, appID, appID)
 	if err != nil {
 		httpx.PermanentFailure(w)
 		return
@@ -249,6 +255,11 @@ func (s *server) listLLMCalls(w http.ResponseWriter, r *http.Request) {
 
 // getLLMCall 返回一次调用的完整请求体与响应体（验收证据）。
 func (s *server) getLLMCall(w http.ResponseWriter, r *http.Request) {
+	session, ok := httpx.SessionFrom(r.Context())
+	if !ok {
+		httpx.Fail(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "invalid_id")
@@ -263,7 +274,8 @@ func (s *server) getLLMCall(w http.ResponseWriter, r *http.Request) {
 	err = s.deps.DB.QueryRowContext(r.Context(), `
 		SELECT app_id, conversation_id, model, status, request_json, response_json, COALESCE(tools_json,''),
 		       latency_ms, round_index, kb_chunks, kb_chars, skill_chars, tool_rounds, created_at
-		FROM llm_calls WHERE id = ?`, id).
+		FROM llm_calls WHERE id = ? AND class_id = ? AND (? = 'teacher' OR user_id = ?)`,
+		id, session.ClassID, session.Role, session.UserID).
 		Scan(&appID, &conversation, &model, &status, &requestJSON, &responseJSON, &toolsJSON,
 			&latency, &round, &kbChunks, &kbChars, &skillChars, &toolRounds, &createdAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -278,10 +290,18 @@ func (s *server) getLLMCall(w http.ResponseWriter, r *http.Request) {
 		"id": id, "app_id": appID, "conversation_id": conversation, "model": model, "status": status,
 		"latency_ms": latency, "round_index": round, "kb_chunks": kbChunks, "kb_chars": kbChars,
 		"skill_chars": skillChars, "tool_rounds": toolRounds, "created_at": createdAt,
-		"tools":    json.RawMessage(toolsJSON),
-		"request":  json.RawMessage(requestJSON),
-		"response": json.RawMessage(responseJSON),
+		"tools":    callDocument(toolsJSON),
+		"request":  callDocument(requestJSON),
+		"response": callDocument(responseJSON),
 	})
+}
+
+// Stream responses and upstream errors may be SSE or plain text, not JSON.
+func callDocument(raw string) any {
+	if json.Valid([]byte(raw)) {
+		return json.RawMessage(raw)
+	}
+	return raw
 }
 
 var (

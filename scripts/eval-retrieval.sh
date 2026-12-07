@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # 检索质量门禁：跑 eval/retrieval-cases.json，输出命中率与隔离用例结果。
-# 用法：BASE_URL=http://localhost:8080 ./scripts/eval-retrieval.sh
+# 用法：BASE_URL=http://localhost:8080 MODE=hybrid ./scripts/eval-retrieval.sh
+# MODE 可选 keyword | vector | hybrid（默认 hybrid，迭代 6）。
 set -u
 BASE_URL="${BASE_URL:-http://localhost:8080}"
+MODE="${MODE:-hybrid}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-BASE_URL="$BASE_URL" python3 - <<'PY'
+BASE_URL="$BASE_URL" MODE="$MODE" python3 - <<'PY'
 import json, os, sys, urllib.request, http.cookiejar
 
 BASE = os.environ.get("BASE_URL", "http://localhost:8080")
+MODE = os.environ.get("MODE", "hybrid")
 CASES = json.load(open("eval/retrieval-cases.json", encoding="utf-8"))
+print(f"模式：{MODE}")
 
 CREDENTIALS = {
     "student_a1": os.environ.get("STUDENT_A_PW", ""),
@@ -27,7 +31,7 @@ def opener_for(user):
     return op
 
 def search(op, query):
-    body = json.dumps({"query": query, "top_k": 5}).encode()
+    body = json.dumps({"query": query, "top_k": 5, "mode": MODE}).encode()
     req = urllib.request.Request(BASE + "/api/search", data=body, headers={"Content-Type": "application/json"})
     return json.loads(op.open(req).read().decode())
 

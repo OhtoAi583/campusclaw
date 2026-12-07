@@ -19,6 +19,19 @@ import (
 // ErrInvalidQuery 表示查询参数不合法（空、超长、top_k 越界），上层映射为 400。
 var ErrInvalidQuery = errors.New("invalid query")
 
+// ErrInvalidMode 表示 mode 不在 keyword|vector|hybrid 之内。
+var ErrInvalidMode = errors.New("invalid mode")
+
+// 检索模式：keyword 走 ngram 全文索引；vector 走余弦相似度；hybrid 是两者的 RRF 融合。
+const (
+	ModeKeyword = "keyword"
+	ModeVector  = "vector"
+	ModeHybrid  = "hybrid"
+)
+
+// RRF 融合常数（Reciprocal Rank Fusion 的业界默认），名次靠后者贡献快速递减。
+const rrfK = 60.0
+
 // Result 是一条检索结果。字段与 spec R3.1 一一对应。
 // 注意：这里绝不返回 stored_name、磁盘路径或任何跨班信息。
 type Result struct {
@@ -128,6 +141,15 @@ func (s *Service) Search(ctx context.Context, classID int64, query string, topK 
 	}
 
 	// 稳定排序：分数降序，同分按 material_id、chunk_index，保证同样输入得到同样顺序（R5.2）。
+	SortScored(scored)
+	if len(scored) > topK {
+		scored = scored[:topK]
+	}
+	return scored, len(candidates), nil
+}
+
+// SortScored 是向量路沿用至今的稳定排序：分降序，同分按材料与块序号。
+func SortScored(scored []Result) {
 	sort.SliceStable(scored, func(i, j int) bool {
 		if scored[i].Score != scored[j].Score {
 			return scored[i].Score > scored[j].Score
@@ -137,8 +159,138 @@ func (s *Service) Search(ctx context.Context, classID int64, query string, topK 
 		}
 		return scored[i].ChunkIndex < scored[j].ChunkIndex
 	})
+}
+
+// SearchMode 按模式执行检索；mode 为空串时按 hybrid 处理（design D5）。
+// 返回第二个数是候选规模（向量路是全班切片数，关键字路是全文匹配数）。
+func (s *Service) SearchMode(ctx context.Context, classID int64, query string, topK int, mode string) ([]Result, int, error) {
+	switch mode {
+	case "", ModeHybrid:
+		hits, total, err := s.hybridSearch(ctx, classID, query, topK)
+		return hits, total, err
+	case ModeVector:
+		return s.Search(ctx, classID, query, topK)
+	case ModeKeyword:
+		return s.SearchKeyword(ctx, classID, query, topK)
+	default:
+		return nil, 0, ErrInvalidMode
+	}
+}
+
+// SearchKeyword 用 ngram 全文索引做关键字召回，班级过滤与回表核对的边界与向量路相同。
+func (s *Service) SearchKeyword(ctx context.Context, classID int64, query string, topK int) ([]Result, int, error) {
+	trimmed, err := s.validateQuery(query, topK)
+	if err != nil {
+		return nil, 0, err
+	}
+	if topK <= 0 {
+		topK = 5
+	}
+	// 取过量再切片，hybrid 融合时需要更大的候选池。
+	fetch := topK * 4
+	if fetch < topK {
+		fetch = topK
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT c.material_id, c.class_id, c.chunk_index, c.start_offset, c.end_offset,
+		       c.content, m.title, m.original_name,
+		       MATCH(c.content) AGAINST (? IN NATURAL LANGUAGE MODE) AS relevance
+		FROM kb_chunks c
+		JOIN materials m ON m.id = c.material_id
+		WHERE c.class_id = ? AND MATCH(c.content) AGAINST (? IN NATURAL LANGUAGE MODE)
+		ORDER BY relevance DESC, c.material_id, c.chunk_index
+		LIMIT ?`, trimmed, classID, trimmed, fetch)
+	if err != nil {
+		return nil, 0, fmt.Errorf("关键字召回失败: %w", err)
+	}
+	defer rows.Close()
+
+	var scored []Result
+	for rows.Next() {
+		var r Result
+		var class int64
+		if err := rows.Scan(&r.MaterialID, &class, &r.ChunkIndex, &r.StartOffset, &r.EndOffset,
+			&r.Content, &r.MaterialTitle, &r.OriginalName, &r.Score); err != nil {
+			return nil, 0, fmt.Errorf("扫描关键字命中失败: %w", err)
+		}
+		// 应用层二次断言：与向量路一致的班级边界。
+		if class != classID {
+			continue
+		}
+		scored = append(scored, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
 	if len(scored) > topK {
 		scored = scored[:topK]
 	}
-	return scored, len(candidates), nil
+	return scored, len(scored), nil
+}
+
+// validateQuery 统一校验查询参数。
+func (s *Service) validateQuery(query string, topK int) (string, error) {
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		return "", fmt.Errorf("%w: 查询不能为空", ErrInvalidQuery)
+	}
+	if len([]rune(trimmed)) > s.QueryMax {
+		return "", fmt.Errorf("%w: 查询长度超过上限 %d", ErrInvalidQuery, s.QueryMax)
+	}
+	if topK > s.TopKMax {
+		return "", fmt.Errorf("%w: top_k 超过上限 %d", ErrInvalidQuery, s.TopKMax)
+	}
+	return trimmed, nil
+}
+
+// hybridSearch 并行执行两路召回，用 RRF 融合排序。
+func (s *Service) hybridSearch(ctx context.Context, classID int64, query string, topK int) ([]Result, int, error) {
+	if topK <= 0 {
+		topK = 5
+	}
+	vector, candidates, err := s.Search(ctx, classID, query, topK*2)
+	if err != nil {
+		return nil, 0, err
+	}
+	keyword, _, err := s.SearchKeyword(ctx, classID, query, topK*2)
+	if err != nil {
+		return nil, 0, err
+	}
+	fused := FuseRRF([][]Result{keyword, vector}, rrfK)
+	if len(fused) > topK {
+		fused = fused[:topK]
+	}
+	return fused, candidates, nil
+}
+
+// FuseRRF 把多路有序结果按 Reciprocal Rank Fusion 融合。
+// key 是（material_id, chunk_index）；同一切片在多路出现会叠加贡献并升位。
+// 纯函数，独立可测。
+func FuseRRF(lists [][]Result, k float64) []Result {
+	type acc struct {
+		result Result
+		score  float64
+	}
+	merged := map[[2]int64]*acc{}
+	order := [][2]int64{}
+	for _, list := range lists {
+		for rank, r := range list {
+			key := [2]int64{r.MaterialID, int64(r.ChunkIndex)}
+			m, ok := merged[key]
+			if !ok {
+				m = &acc{result: r}
+				merged[key] = m
+				order = append(order, key)
+			}
+			m.score += 1.0 / (k + float64(rank+1))
+		}
+	}
+	out := make([]Result, 0, len(merged))
+	for _, key := range order {
+		m := merged[key]
+		m.result.Score = m.score
+		out = append(out, m.result)
+	}
+	SortScored(out)
+	return out
 }

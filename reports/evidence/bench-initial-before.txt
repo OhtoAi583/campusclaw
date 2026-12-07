@@ -1,0 +1,11 @@
+BENCH endpoint=query concurrency=1 samples=129 rps=64.30 p95_ms=16.95 errors=0
+BENCH endpoint=query concurrency=5 samples=345 rps=171.23 p95_ms=30.67 errors=0
+BENCH endpoint=query concurrency=20 samples=491 rps=239.58 p95_ms=183.37 errors=0
+BENCH endpoint=submit concurrency=1 samples=2267 rps=1133.32 p95_ms=1.06 errors=0
+BENCH endpoint=submit concurrency=5 samples=5599 rps=2797.63 p95_ms=2.40 errors=0
+BENCH endpoint=submit concurrency=20 samples=6686 rps=3335.15 p95_ms=7.76 errors=0
+BENCH endpoint=search concurrency=1 samples=5876 rps=2937.71 p95_ms=0.40 errors=0
+BENCH endpoint=search concurrency=5 samples=14565 rps=7280.35 p95_ms=0.93 errors=0
+BENCH endpoint=search concurrency=20 samples=15479 rps=7732.65 p95_ms=6.96 errors=0
+--- PASS: TestHTTPPerformance (18.39s)
+PASS

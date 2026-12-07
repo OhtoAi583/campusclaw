@@ -1,0 +1,52 @@
+{
+  "started_at": "2026-12-07T05:30:08.927Z",
+  "steps": [
+    {
+      "command": "make check",
+      "exit_code": 0
+    },
+    {
+      "command": "make check-security",
+      "exit_code": 0
+    },
+    {
+      "ui": "teacher upload",
+      "result": "passed"
+    },
+    {
+      "ui": "teacher publish",
+      "result": "passed"
+    },
+    {
+      "ui": "student submit",
+      "http_status": 202,
+      "job_status": "succeeded"
+    },
+    {
+      "ui": "mistake explanation",
+      "http_status": 200
+    },
+    {
+      "ui": "solve tutor",
+      "result": "response completed"
+    },
+    {
+      "mobile": "/",
+      "overflow": false
+    },
+    {
+      "mobile": "/search",
+      "overflow": false
+    },
+    {
+      "mobile": "/assignments",
+      "overflow": false
+    },
+    {
+      "mobile": "/platform",
+      "overflow": false
+    }
+  ],
+  "desktop_errors": [],
+  "duration_seconds": 24.864
+}

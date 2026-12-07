@@ -1,0 +1,151 @@
+{
+  "injection": "disable mistake-explain, invoke protected explain endpoint every 10 seconds",
+  "scope": "campusclaw-local-demo only; real application errors, no model execution",
+  "started_at": "2026-12-07T05:12:22Z",
+  "firing": {
+    "status": "success",
+    "data": {
+      "resultType": "vector",
+      "result": [
+        {
+          "metric": {
+            "__name__": "ALERTS",
+            "alertname": "SkillErrorRate",
+            "alertstate": "firing",
+            "severity": "warning",
+            "skill": "mistake-explain"
+          },
+          "value": [
+            1796620653.108,
+            "1"
+          ]
+        }
+      ]
+    }
+  },
+  "original_skill_state_restored": true,
+  "received": [
+    {
+      "receiver": "local-evidence",
+      "status": "firing",
+      "alerts": [
+        {
+          "status": "firing",
+          "labels": {
+            "alertname": "SkillErrorRate",
+            "severity": "warning",
+            "skill": "mistake-explain"
+          },
+          "annotations": {
+            "action": "Inspect the CampusClaw dashboard and grading audit; retry only after the cause is fixed.",
+            "summary": "Skill mistake-explain error rate exceeds 1% for 5 minutes"
+          },
+          "startsAt": "2026-12-07T05:17:27.715Z",
+          "endsAt": "0001-01-01T00:00:00Z",
+          "generatorURL": "http://dbf607beb77b:9090/graph?g0.expr=sum+by+%28skill%29+%28rate%28skill_invocations_total%7Bstatus%3D%22error%22%7D%5B5m%5D%29%29+%2F+clamp_min%28sum+by+%28skill%29+%28rate%28skill_invocations_total%5B5m%5D%29%29%2C+0.001%29+%3E+0.01&g0.tab=1",
+          "fingerprint": "444e02fc90d43167"
+        }
+      ],
+      "groupLabels": {},
+      "commonLabels": {
+        "alertname": "SkillErrorRate",
+        "severity": "warning",
+        "skill": "mistake-explain"
+      },
+      "commonAnnotations": {
+        "action": "Inspect the CampusClaw dashboard and grading audit; retry only after the cause is fixed.",
+        "summary": "Skill mistake-explain error rate exceeds 1% for 5 minutes"
+      },
+      "externalURL": "http://dd9983bd8666:9093",
+      "version": "4",
+      "groupKey": "{}:{}",
+      "truncatedAlerts": 0
+    }
+  ],
+  "metrics": {
+    "status": "success",
+    "data": {
+      "resultType": "vector",
+      "result": [
+        {
+          "metric": {
+            "__name__": "skill_invocations_total",
+            "instance": "api:8080",
+            "job": "campusclaw",
+            "skill": "assignment-grading",
+            "status": "error"
+          },
+          "value": [
+            1796620665.203,
+            "0"
+          ]
+        },
+        {
+          "metric": {
+            "__name__": "skill_invocations_total",
+            "instance": "api:8080",
+            "job": "campusclaw",
+            "skill": "assignment-grading",
+            "status": "ok"
+          },
+          "value": [
+            1796620665.203,
+            "0"
+          ]
+        },
+        {
+          "metric": {
+            "__name__": "skill_invocations_total",
+            "instance": "api:8080",
+            "job": "campusclaw",
+            "skill": "mistake-explain",
+            "status": "error"
+          },
+          "value": [
+            1796620665.203,
+            "32"
+          ]
+        },
+        {
+          "metric": {
+            "__name__": "skill_invocations_total",
+            "instance": "api:8080",
+            "job": "campusclaw",
+            "skill": "mistake-explain",
+            "status": "ok"
+          },
+          "value": [
+            1796620665.203,
+            "0"
+          ]
+        },
+        {
+          "metric": {
+            "__name__": "skill_invocations_total",
+            "instance": "api:8080",
+            "job": "campusclaw",
+            "skill": "solve-guide",
+            "status": "error"
+          },
+          "value": [
+            1796620665.203,
+            "0"
+          ]
+        },
+        {
+          "metric": {
+            "__name__": "skill_invocations_total",
+            "instance": "api:8080",
+            "job": "campusclaw",
+            "skill": "solve-guide",
+            "status": "ok"
+          },
+          "value": [
+            1796620665.203,
+            "0"
+          ]
+        }
+      ]
+    }
+  }
+}

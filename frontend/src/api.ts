@@ -1,4 +1,4 @@
-import type { Identity, Material, SearchResponse } from './types'
+import type { Assignment, Identity, Material, SearchResponse, Submission } from './types'
 
 // 统一错误：把服务端状态码与错误码带给界面，
 // 但界面只按状态码决定"回登录页"还是"提示失败"，不改写服务端语义。
@@ -40,6 +40,8 @@ export const api = {
     request<T>(path, { method: 'POST', body: JSON.stringify(body) }),
   postForm: <T>(path: string, form: FormData) =>
     request<T>(path, { method: 'POST', body: form }),
+  patch: <T>(path: string, body: unknown) =>
+    request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
 
   me: () => request<Identity>('/api/me'),
 
@@ -120,6 +122,128 @@ export const api = {
       xhr.onerror = () => reject(new ApiError(0, 'network_error'))
       xhr.send(form)
     }),
+
+  // ---- 作业主线 ----
+  listAssignments: () => request<{ items: Assignment[]; class_id: number }>('/api/assignments'),
+
+  createAssignment: (title: string, prompt: string, deadline: string) =>
+    request<Assignment>('/api/assignments', {
+      method: 'POST',
+      body: JSON.stringify({ title, prompt, deadline }),
+    }),
+
+  submitAssignment: (assignmentId: number, content: string) =>
+    request<{ job_id: number; submission_id: number; status: string }>(`/api/assignments/${assignmentId}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    }),
+
+  getJob: (id: number) =>
+    request<{ id: number; status: string; attempts: number; error?: string }>(`/api/jobs/${id}`),
+
+  listAudit: (filters: { action?: string; result?: string; page?: number }) => {
+    const params = new URLSearchParams()
+    if (filters.action) params.set('action', filters.action)
+    if (filters.result) params.set('result', filters.result)
+    if (filters.page) params.set('page', String(filters.page))
+    const qs = params.toString()
+    return request<{ items: AuditEntry[]; total: number; page: number; page_size: number }>(
+      `/api/audit${qs ? `?${qs}` : ''}`,
+    )
+  },
+
+  listSubmissions: (assignmentId: number) =>
+    request<{ items: Submission[] }>(`/api/assignments/${assignmentId}/submissions`),
+
+  getSubmission: (id: number) => request<Submission>(`/api/submissions/${id}`),
+
+  getMySubmission: (assignmentId: number) =>
+    request<Submission>(`/api/assignments/${assignmentId}/submissions/me`),
+
+  gradeSubmission: (id: number, score: number) =>
+    request<Submission>(`/api/submissions/${id}/grade`, {
+      method: 'POST',
+      body: JSON.stringify({ score }),
+    }),
+
+  explainSubmission: (id: number) =>
+    request<{ explanation: string }>(`/api/submissions/${id}/explain`, { method: 'POST' }),
+}
+
+// AuditEntry 是一条可查询审计记录（教师视角）。
+export interface AuditEntry {
+  id: number
+  actor_id: number
+  actor: string
+  role: string
+  class_id: number
+  action: string
+  resource: string
+  result: string
+  detail?: Record<string, unknown>
+  ip: string
+  created_at: string
+}
+
+// SSEStreamHandlers 是流式会话的回调集合；每帧 data 均为 JSON。
+export interface SSEHandlers {
+  onEvent: (event: string, payload: Record<string, unknown>) => void
+}
+
+// streamChat 走 POST + ReadableStream 读 SSE（EventSource 只能 GET，用不了）。
+// 任意一帧到达即回调；解析逐帧进行，不攒全文，保证打字机效果真实来自模型增量。
+export async function streamChat(
+  appId: string,
+  question: string,
+  handlers: SSEHandlers,
+): Promise<void> {
+  const response = await fetch('/api/chat/stream', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify({ app_id: appId, question }),
+  })
+  if (!response.ok) {
+    const text = await response.text()
+    let code = 'unknown_error'
+    try {
+      code = JSON.parse(text).error ?? code
+    } catch {
+      /* 非 JSON 错误体（如反代 502）保留默认码 */
+    }
+    throw new ApiError(response.status, code)
+  }
+  if (!response.body) {
+    throw new ApiError(0, 'stream_unsupported')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let done = false
+  while (!done) {
+    const chunk = await reader.read()
+    done = chunk.done
+    buffer += decoder.decode(chunk.value ?? new Uint8Array(), { stream: !done })
+    // SSE 帧以空行分隔，逐帧解析并丢弃不完整的尾巴。
+    let idx: number
+    while ((idx = buffer.indexOf('\n\n')) >= 0) {
+      const frame = buffer.slice(0, idx)
+      buffer = buffer.slice(idx + 2)
+      let event = 'message'
+      let data = ''
+      for (const line of frame.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim()
+        else if (line.startsWith('data:')) data += line.slice(5).trim()
+      }
+      if (!data) continue
+      try {
+        handlers.onEvent(event, JSON.parse(data) as Record<string, unknown>)
+      } catch {
+        /* 单帧坏数据不影响后续帧 */
+      }
+    }
+  }
 }
 
 // 把错误码翻成给用户看的中文提示；401 单独处理为"回登录页"。

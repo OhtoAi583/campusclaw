@@ -1,0 +1,70 @@
+$ make check-security
+bash scripts/check-security.sh
+1:30PM INF scanned ~915470 bytes (915.47 KB) in 53ms
+1:30PM INF no leaks found
+=== Symbol Results ===
+
+No vulnerabilities found.
+
+Your code is affected by 0 vulnerabilities.
+This scan also found 1 vulnerability in packages you import and 20
+vulnerabilities in modules you require, but your code doesn't appear to call
+these vulnerabilities.
+Use '-show verbose' for more details.
+found 0 vulnerabilities
+=== RUN   TestHTTPAuthorizationAndIsolation
+2026/12/07 13:30:21 INFO 迁移已应用 file=001_init.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=002_kb_chunks.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=003_refresh_tokens.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=004_platform.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=005_assignments.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=006_jobs.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=007_fulltext.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=008_submission_revision.sql
+2026/12/07 13:30:21 INFO 平台种子数据已就绪 apps=6 templates=6 skills=6
+2026/12/07 13:30:21 INFO http method=GET path=/api/assignments status=401 duration_ms=0
+2026/12/07 13:30:21 INFO http method=POST path=/api/assignments status=403 duration_ms=0
+2026/12/07 13:30:21 INFO http method=GET path=/api/audit status=403 duration_ms=0
+2026/12/07 13:30:21 INFO http method=PATCH path=/api/apps/kb-qa status=403 duration_ms=0
+2026/12/07 13:30:21 INFO http method=POST path=/api/search status=400 duration_ms=0
+2026/12/07 13:30:21 INFO http method=POST path=/api/login status=401 duration_ms=1
+2026/12/07 13:30:21 INFO http method=GET path=/api/llm-calls/1 status=404 duration_ms=0
+2026/12/07 13:30:21 INFO http method=GET path=/api/llm-calls/999999 status=404 duration_ms=0
+2026/12/07 13:30:21 INFO http method=GET path=/api/llm-calls status=200 duration_ms=0
+2026/12/07 13:30:21 INFO http method=GET path=/api/llm-calls/1 status=404 duration_ms=0
+2026/12/07 13:30:21 INFO http method=GET path=/api/llm-calls/999999 status=404 duration_ms=0
+2026/12/07 13:30:21 INFO http method=GET path=/api/llm-calls status=200 duration_ms=0
+2026/12/07 13:30:21 INFO http method=GET path=/api/llm-calls/1 status=200 duration_ms=0
+2026/12/07 13:30:21 INFO http method=GET path=/api/llm-calls/1 status=200 duration_ms=0
+2026/12/07 13:30:21 WARN 拒绝跨班访问 material_id=1 material_class_id=1 session_class_id=2 user_id=3
+2026/12/07 13:30:21 INFO http method=GET path=/api/materials/1 status=404 duration_ms=0
+2026/12/07 13:30:21 INFO http method=GET path=/api/materials/999999 status=404 duration_ms=0
+2026/12/07 13:30:21 INFO 检索 user_id=3 class_id=2 mode=keyword query_chars=13 candidates=0 results=0 duration_ms=0
+2026/12/07 13:30:21 INFO http method=POST path=/api/search status=200 duration_ms=0
+2026/12/07 13:30:21 INFO 检索 user_id=3 class_id=2 mode=vector query_chars=13 candidates=2 results=0 duration_ms=0
+2026/12/07 13:30:21 INFO http method=POST path=/api/search status=200 duration_ms=0
+2026/12/07 13:30:21 INFO 检索 user_id=3 class_id=2 mode=hybrid query_chars=13 candidates=2 results=0 duration_ms=0
+2026/12/07 13:30:21 INFO http method=POST path=/api/search status=200 duration_ms=0
+2026/12/07 13:30:21 INFO http method=POST path=/api/assignments/1/submit status=404 duration_ms=0
+2026/12/07 13:30:21 INFO 作业提交已受理 assignment_id=1 student_id=2 job_id=1
+2026/12/07 13:30:21 INFO http method=POST path=/api/assignments/1/submit status=202 duration_ms=1
+2026/12/07 13:30:21 INFO http method=GET path=/api/jobs/1 status=404 duration_ms=0
+2026/12/07 13:30:21 INFO http method=POST path=/api/submissions/1/grade status=403 duration_ms=0
+2026/12/07 13:30:21 INFO http method=GET path=/ready status=200 duration_ms=0
+2026/12/07 13:30:21 INFO http method=GET path=/health status=200 duration_ms=0
+2026/12/07 13:30:21 INFO http method=GET path=/ready status=503 duration_ms=0
+--- PASS: TestHTTPAuthorizationAndIsolation (0.18s)
+PASS
+ok  	campusclaw/backend/internal/server	0.536s
+=== RUN   TestSubmissionAuthorization
+2026/12/07 13:30:21 INFO 迁移已应用 file=001_init.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=002_kb_chunks.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=003_refresh_tokens.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=004_platform.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=005_assignments.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=006_jobs.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=007_fulltext.sql
+2026/12/07 13:30:21 INFO 迁移已应用 file=008_submission_revision.sql
+--- PASS: TestSubmissionAuthorization (0.15s)
+PASS
+ok  	campusclaw/backend/internal/assignments	0.504s

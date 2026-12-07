@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"campusclaw/backend/internal/audit"
 	"campusclaw/backend/internal/httpx"
 )
 
@@ -32,6 +33,7 @@ type Handler struct {
 	Store          *Store
 	UploadDir      string
 	MaxUploadBytes int64
+	Audit          audit.Recorder
 }
 
 // List 返回会话所在班级的材料。租户标识只来自会话，请求上的任何班级参数都被忽略。
@@ -96,6 +98,8 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	}
 	// 角色一律取自会话。请求里带 role=teacher 之类的字段不会改变这里的判断。
 	if session.Role != "teacher" {
+		h.Audit.RecordFor(r.Context(), session, "material.upload",
+			"material", audit.ResultDenied, httpx.ClientIP(r), map[string]string{"reason": "role"})
 		httpx.Fail(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -191,6 +195,8 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.Audit.RecordFor(r.Context(), session, "material.upload", "material", audit.ResultOK, httpx.ClientIP(r),
+		map[string]any{"material_id": material.ID, "title": material.Title, "size_bytes": material.SizeBytes})
 	httpx.JSON(w, http.StatusCreated, material)
 }
 
@@ -218,13 +224,16 @@ func (h *Handler) lookupOwned(w http.ResponseWriter, r *http.Request) (Material,
 		return Material{}, false
 	}
 	if material.ClassID != session.ClassID {
-		// 对外是同一个 404，审计信息留在服务端日志里。
+		// 对外是同一个 404；真实原因同时进入服务端日志与可查询审计（迭代 5）。
 		slog.Warn("拒绝跨班访问",
 			"material_id", material.ID,
 			"material_class_id", material.ClassID,
 			"session_class_id", session.ClassID,
 			"user_id", session.UserID,
 		)
+		h.Audit.RecordFor(r.Context(), session, "material.read_denied",
+			"material", audit.ResultDenied, httpx.ClientIP(r),
+			map[string]any{"material_id": material.ID, "material_class_id": material.ClassID})
 		notFound(w)
 		return Material{}, false
 	}

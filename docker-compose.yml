@@ -25,11 +25,24 @@ services:
     restart: unless-stopped
 
   api:
+    image: campusclaw-api:${IMAGE_TAG:-local}
     build:
       context: ./backend
+      args:
+        GO_IMAGE: ${GO_IMAGE:-golang:1.27.4-alpine}
+        RUNTIME_IMAGE: ${RUNTIME_IMAGE:-alpine:3.20}
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        GOSUMDB: ${GOSUMDB:-sum.golang.org}
     environment:
       APP_PORT: "8080"
       SESSION_SECRET: ${SESSION_SECRET:?请在 .env 中设置}
+      JWT_SECRET: ${JWT_SECRET:?请在 .env 中设置}
+      CHAT_API_BASE: ${CHAT_API_BASE:-https://api.deepseek.com}
+      CHAT_API_KEY: ${CHAT_API_KEY:-}
+      CHAT_MODEL: ${CHAT_MODEL:-deepseek-chat}
+      CHAT_TIMEOUT_MS: ${CHAT_TIMEOUT_MS:-30000}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-512}
+      GRADING_PASS_SCORE: ${GRADING_PASS_SCORE:-60}
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-8}
       DB_HOST: ${DB_HOST:-db}
       DB_PORT: ${DB_PORT:-3306}
@@ -50,17 +63,28 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
     restart: unless-stopped
 
   web:
+    image: campusclaw-web:${IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: frontend/Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-alpine}
+        NGINX_IMAGE: ${NGINX_IMAGE:-nginx:1.27-alpine}
     ports:
       # 唯一对外暴露的端口。
       - "${APP_PORT:-8080}:80"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
