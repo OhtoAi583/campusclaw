@@ -1,0 +1,48 @@
+quality	Run make check	﻿2026-12-07T05:14:53.4804212Z ##[group]Run make check
+quality	Run make check	2026-12-07T05:14:53.4804507Z ^[[36;1mmake check^[[0m
+quality	Run make check	2026-12-07T05:14:53.4838629Z shell: /usr/bin/bash -e {0}
+quality	Run make check	2026-12-07T05:14:53.4838879Z env:
+quality	Run make check	2026-12-07T05:14:53.4839126Z   TEST_MYSQL_DSN: root@tcp(127.0.0.1:3306)/?parseTime=true
+quality	Run make check	2026-12-07T05:14:53.4839442Z ##[endgroup]
+quality	Run make check	2026-12-07T05:14:53.4907712Z bash scripts/check.sh
+quality	Run make check	2026-12-07T05:14:53.9870424Z go: downloading golang.org/x/crypto v0.31.0
+quality	Run make check	2026-12-07T05:14:53.9884342Z go: downloading github.com/go-sql-driver/mysql v1.8.1
+quality	Run make check	2026-12-07T05:14:53.9946577Z go: downloading github.com/prometheus/client_golang v1.25.0
+quality	Run make check	2026-12-07T05:14:54.0669505Z go: downloading filippo.io/edwards25519 v1.1.0
+quality	Run make check	2026-12-07T05:14:54.0899534Z go: downloading github.com/beorn7/perks v1.0.1
+quality	Run make check	2026-12-07T05:14:54.0905356Z go: downloading github.com/cespare/xxhash/v2 v2.3.0
+quality	Run make check	2026-12-07T05:14:54.0906343Z go: downloading github.com/prometheus/client_model v0.6.3
+quality	Run make check	2026-12-07T05:14:54.1009113Z go: downloading github.com/prometheus/common v0.72.0
+quality	Run make check	2026-12-07T05:14:54.1034005Z go: downloading github.com/prometheus/procfs v0.22.0
+quality	Run make check	2026-12-07T05:14:54.1452470Z go: downloading google.golang.org/protobuf v1.36.12
+quality	Run make check	2026-12-07T05:14:54.3402748Z go: downloading github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822
+quality	Run make check	2026-12-07T05:14:54.3407500Z go: downloading golang.org/x/sys v0.48.0
+quality	Run make check	2026-12-07T05:15:17.0942684Z 	campusclaw/backend/cmd/mcp-demo		coverage: 0.0% of statements
+quality	Run make check	2026-12-07T05:15:27.3312322Z 	campusclaw/backend/cmd/reindex		coverage: 0.0% of statements
+quality	Run make check	2026-12-07T05:15:35.4487769Z 	campusclaw/backend/cmd/server		coverage: 0.0% of statements
+quality	Run make check	2026-12-07T05:15:36.2733825Z ok  	campusclaw/backend/internal/answer	1.025s	coverage: 47.8% of statements
+quality	Run make check	2026-12-07T05:15:39.7760598Z ok  	campusclaw/backend/internal/assignments	4.321s	coverage: 50.7% of statements
+quality	Run make check	2026-12-07T05:15:39.7762013Z 	campusclaw/backend/internal/audit		coverage: 0.0% of statements
+quality	Run make check	2026-12-07T05:15:39.7802416Z ok  	campusclaw/backend/internal/auth	2.196s	coverage: 74.4% of statements
+quality	Run make check	2026-12-07T05:15:39.7804087Z ok  	campusclaw/backend/internal/chat	1.026s	coverage: 10.8% of statements
+quality	Run make check	2026-12-07T05:15:39.7823690Z --- FAIL: TestDeliveryGateProbe (0.00s)
+quality	Run make check	2026-12-07T05:15:39.7833584Z     delivery_gate_probe_test.go:7: controlled delivery exercise: CI must reject this failing test
+quality	Run make check	2026-12-07T05:15:39.7839955Z FAIL
+quality	Run make check	2026-12-07T05:15:39.7840381Z coverage: 74.1% of statements
+quality	Run make check	2026-12-07T05:15:39.7841013Z FAIL	campusclaw/backend/internal/config	0.020s
+quality	Run make check	2026-12-07T05:15:39.7841993Z 	campusclaw/backend/internal/db		coverage: 0.0% of statements
+quality	Run make check	2026-12-07T05:15:39.7843366Z 	campusclaw/backend/internal/httpx		coverage: 0.0% of statements
+quality	Run make check	2026-12-07T05:15:39.7844425Z ok  	campusclaw/backend/internal/jobs	3.075s	coverage: 66.0% of statements
+quality	Run make check	2026-12-07T05:15:39.7845471Z ok  	campusclaw/backend/internal/kb	1.022s	coverage: 58.6% of statements
+quality	Run make check	2026-12-07T05:15:39.7846449Z 	campusclaw/backend/internal/knowledge		coverage: 0.0% of statements
+quality	Run make check	2026-12-07T05:15:39.7847481Z ok  	campusclaw/backend/internal/llm	1.034s	coverage: 76.6% of statements
+quality	Run make check	2026-12-07T05:15:39.7848580Z ok  	campusclaw/backend/internal/materials	1.022s	coverage: 5.2% of statements
+quality	Run make check	2026-12-07T05:15:40.3981991Z ok  	campusclaw/backend/internal/mcp	1.455s	coverage: 74.3% of statements
+quality	Run make check	2026-12-07T05:15:40.3985260Z ok  	campusclaw/backend/internal/observability	1.027s	coverage: 67.6% of statements
+quality	Run make check	2026-12-07T05:15:40.3986494Z 	campusclaw/backend/internal/platform		coverage: 0.0% of statements
+quality	Run make check	2026-12-07T05:15:40.7971510Z ok  	campusclaw/backend/internal/search	1.020s	coverage: 20.5% of statements
+quality	Run make check	2026-12-07T05:15:41.9038587Z ok  	campusclaw/backend/internal/server	1.526s	coverage: 23.0% of statements
+quality	Run make check	2026-12-07T05:15:41.9039694Z 	campusclaw/backend/internal/testdb		coverage: 0.0% of statements
+quality	Run make check	2026-12-07T05:15:41.9040295Z FAIL
+quality	Run make check	2026-12-07T05:15:42.0350007Z make: *** [Makefile:5: check] Error 1
+quality	Run make check	2026-12-07T05:15:42.0370919Z ##[error]Process completed with exit code 2.

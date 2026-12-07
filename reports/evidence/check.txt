@@ -1,0 +1,52 @@
+bash scripts/check.sh
+	campusclaw/backend/cmd/mcp-demo		coverage: 0.0% of statements
+	campusclaw/backend/cmd/reindex		coverage: 0.0% of statements
+	campusclaw/backend/cmd/server		coverage: 0.0% of statements
+ok  	campusclaw/backend/internal/answer	1.356s	coverage: 47.8% of statements
+ok  	campusclaw/backend/internal/assignments	4.516s	coverage: 50.7% of statements
+	campusclaw/backend/internal/audit		coverage: 0.0% of statements
+ok  	campusclaw/backend/internal/auth	2.549s	coverage: 74.4% of statements
+ok  	campusclaw/backend/internal/chat	1.159s	coverage: 10.8% of statements
+ok  	campusclaw/backend/internal/config	1.122s	coverage: 74.1% of statements
+	campusclaw/backend/internal/db		coverage: 0.0% of statements
+	campusclaw/backend/internal/httpx		coverage: 0.0% of statements
+ok  	campusclaw/backend/internal/jobs	3.551s	coverage: 66.0% of statements
+ok  	campusclaw/backend/internal/kb	1.154s	coverage: 58.6% of statements
+	campusclaw/backend/internal/knowledge		coverage: 0.0% of statements
+ok  	campusclaw/backend/internal/llm	1.165s	coverage: 76.6% of statements
+ok  	campusclaw/backend/internal/materials	1.133s	coverage: 5.2% of statements
+ok  	campusclaw/backend/internal/mcp	2.088s	coverage: 74.3% of statements
+ok  	campusclaw/backend/internal/observability	1.165s	coverage: 67.6% of statements
+	campusclaw/backend/internal/platform		coverage: 0.0% of statements
+ok  	campusclaw/backend/internal/search	1.109s	coverage: 20.5% of statements
+ok  	campusclaw/backend/internal/server	2.489s	coverage: 26.1% of statements
+	campusclaw/backend/internal/testdb		coverage: 0.0% of statements
+total:								(statements)			32.7%
+coverage auth: 74.4% >= 35%
+coverage config: 74.1% >= 65%
+coverage kb: 58.6% >= 55%
+coverage llm: 76.6% >= 65%
+coverage jobs: 66.0% >= 50%
+coverage assignments: 50.7% >= 25%
+
+added 175 packages, and audited 176 packages in 1s
+
+97 packages are looking for funding
+  run `npm fund` for details
+
+found 0 vulnerabilities
+
+> campusclaw-web@0.1.0 build
+> tsc --noEmit && vite build
+
+vite v8.4.1 building client environment for production...
+transforming...
+✓ 282 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.41 kB │ gzip:   0.30 kB
+dist/assets/index-D8zUKF-Q.css    9.71 kB │ gzip:   2.57 kB
+dist/assets/index-VVGfWPM4.js   374.09 kB │ gzip: 116.90 kB
+
+✓ built in 413ms
+deployment configuration: PASS

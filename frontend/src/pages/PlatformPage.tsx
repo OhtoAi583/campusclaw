@@ -125,7 +125,9 @@ export default function PlatformPage({ identity, onExpired }: { identity: Identi
             setResult({ answer, citations: (payload.citations as ChatResult['citations']) ?? citations, conversation_id: '', meta })
             streamed = ''
             const ids = (meta.llm_call_ids as number[]) || []
-            void Promise.all(ids.map((id) => api.get<LLMCall>(`/api/llm-calls/${id}`))).then(setCalls)
+            void Promise.all(ids.map((id) => api.get<LLMCall | null>(`/api/llm-calls/${id}`)))
+              .then((items) => setCalls(items.filter((item): item is LLMCall => item !== null)))
+              .catch(() => toast('调用记录加载失败', 'error'))
           } else if (event === 'error') {
             toast('对话失败：' + String((payload.message as string) ?? ''), 'error')
           }

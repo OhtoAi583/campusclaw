@@ -290,10 +290,18 @@ func (s *server) getLLMCall(w http.ResponseWriter, r *http.Request) {
 		"id": id, "app_id": appID, "conversation_id": conversation, "model": model, "status": status,
 		"latency_ms": latency, "round_index": round, "kb_chunks": kbChunks, "kb_chars": kbChars,
 		"skill_chars": skillChars, "tool_rounds": toolRounds, "created_at": createdAt,
-		"tools":    json.RawMessage(toolsJSON),
-		"request":  json.RawMessage(requestJSON),
-		"response": json.RawMessage(responseJSON),
+		"tools":    callDocument(toolsJSON),
+		"request":  callDocument(requestJSON),
+		"response": callDocument(responseJSON),
 	})
+}
+
+// Stream responses and upstream errors may be SSE or plain text, not JSON.
+func callDocument(raw string) any {
+	if json.Valid([]byte(raw)) {
+		return json.RawMessage(raw)
+	}
+	return raw
 }
 
 var (

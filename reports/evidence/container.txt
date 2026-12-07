@@ -1,0 +1,1 @@
+PASS clean-copy startup, readiness, login, MCP, image hygiene and volume persistence

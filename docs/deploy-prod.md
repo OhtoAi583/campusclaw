@@ -1,7 +1,7 @@
 # 生产部署（公网上线）操作书
 
-目标：把一切以来源可信、密钥不落镜像、单端口对外的形式，把 CampusClaw 部署到公网服务器。
-全流程约 30 分钟，出故障时按最后的排障表定位。
+目标：使用独立密钥和 HTTPS 将 CampusClaw 部署到公网服务器，数据库与 API 不映射宿主端口。
+截至 2026-12-07，用户尚无公网服务器或托管项目；以下是可执行操作书，不是上线成功记录。
 
 ## 1. 前置条件
 
@@ -21,7 +21,7 @@ cp .env.example .env
 openssl rand -hex 32   # 生成 SESSION_SECRET，再如法为 JWT_SECRET、DB_* 口令生成
 ```
 
-按 `.env.example` 注释逐项填写，**每一个必填项都不能留空**。`.env` 只只存在于服务器本地：
+按 `.env.example` 注释逐项填写，**每一个必填项都不能留空**。`.env` 只存在于服务器本地：
 不进 git、不进镜像。完整清单：
 
 - `SESSION_SECRET` / `JWT_SECRET`（32 字节 hex）
@@ -33,45 +33,37 @@ openssl rand -hex 32   # 生成 SESSION_SECRET，再如法为 JWT_SECRET、DB_* 
 
 两种方式选一：
 
-1. **服务器上直接申请（推荐）**：先不启用 HTTPS，先把仓库临时跑在 80 上
-   （临时用 `deploy/nginx.conf`），用 certbot 申请后到第 4 步接入：
+1. **服务器上直接申请**：域名解析完成后，确保 80 端口暂未被 web 占用，再申请证书：
 
    ```bash
    apt install certbot
    certbot certonly --standalone -d campusclaw.example.com
-   # 产物在 /etc/letsencrypt/live/<域名>/
+   # 将 fullchain.pem 和 privkey.pem 的实际内容安装到 certs/。
+   # 不直接挂载 live/ 目录中的悬空符号链接。
    ```
 
 2. **已有证书**：把 `fullchain.pem` 与 `privkey.pem` 放到 `certs/`（权限 640）。
 
 ## 4. 更换为生产 nginx 配置并挂载证书
 
-`docker-compose.yml` 的 web 服务增加证书挂载，配置文件换成生产版：
+使用仓库已有生产覆盖文件，保留构建好的前端资源：
 
-```yaml
-  web:
-    build: ./frontend
-    image: nginx:1.27
-    volumes:
-      - ./deploy/nginx.prod.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./certs:/etc/nginx/certs:ro
-    ports:
-      - "80:80"
-      - "443:443"
+```bash
+CERT_DIR="$PWD/certs" docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build -d
 ```
 
-编辑 `deploy/nginx.prod.conf` 里的两处 `server_name <你的域名>`。
+需支持 `!override` 的 Docker Compose 2.24.4 或更高版本。证书目录中必须有
+`fullchain.pem` 和 `privkey.pem`。生产配置默认接受传入域名，可把两处 `server_name _`
+收窄为实际域名。证书续期后同步文件并重载 nginx。
 
-Go 侧会话 Cookie 保持 `SameSite=Lax + HttpOnly`；HTTPS 后如需 `Secure`，
-在浏览器侧 cookie 明文不可逆——如答辩要求 Secure 属性，在 `httpx.SetSessionCookie` 里
-加 `Secure: true` 并只随 HTTPS 部署打开即可（README 有说明）。
+生产 nginx 已为会话 Cookie 添加 `Secure; HttpOnly; SameSite=Lax`，无需修改 Go 源码。
 
 ## 5. 启动与自检
 
 ```bash
-docker compose up --build -d
-docker compose ps                    # 三个服务都 healthy / running
+CERT_DIR="$PWD/certs" docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
 curl -s https://campusclaw.example.com/health    # {"status":"ok"}
+curl -s https://campusclaw.example.com/ready     # {"status":"ready"}
 ```
 
 冒烟验证（每个主路径各一条）：
@@ -98,7 +90,7 @@ STUDENT_A_PW=... STUDENT_B_PW=... TEACHER_PW=... \
 | api 容器反复重启 | 必填环境变量缺失 | `docker compose logs api`，按「缺少必填环境变量」补 `.env` |
 | 打开页面 502 | api 未 ready / nginx 未连上 | `docker compose ps` 看 api 是否 healthy |
 | 登录成功立刻 401 | SESSION_SECRET 与其他副本不一致（单副本不该出现） | 确认只起了一个 api |
-| 材料搜索全空 | 向量维度变了没重建 / 索引缺失 | `docker compose exec api /app/server`（自动补建）或 `./bin/reindex` |
+| 材料搜索全空 | 向量维度变了没重建 / 索引缺失 | `docker compose exec api /app/bin/reindex`，不要启动第二个 server |
 | 提交作业一直「批改中」 | worker 未起 / 网关密钥缺失 | `docker compose logs api` 看「任务失败」；确认 `CHAT_API_KEY` |
 | 流式不出字 | 反代缓冲 | 确认 `/api/chat/stream` 走了 `proxy_buffering off` 的 location |
 | 审计页 403 | 当前账号是学生 | 换 `teacher_a` 登录 |

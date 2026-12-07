@@ -131,6 +131,18 @@ func TestHTTPAuthorizationAndIsolation(t *testing.T) {
 		}
 	}
 	call(t, srv.URL, "GET", fmt.Sprintf("/api/llm-calls/%d", callID), c["teacher_a"], nil, 200)
+	stream := "data: {\"choices\":[]}\n\ndata: [DONE]\n\n"
+	if _, err := deps.DB.Exec("UPDATE llm_calls SET response_json=?, tools_json=NULL WHERE id=?", stream, callID); err != nil {
+		t.Fatal(err)
+	}
+	rawCall := call(t, srv.URL, "GET", fmt.Sprintf("/api/llm-calls/%d", callID), c["teacher_a"], nil, 200)
+	var document struct {
+		ID       int64  `json:"id"`
+		Response string `json:"response"`
+	}
+	if err := json.Unmarshal(rawCall, &document); err != nil || document.ID != callID || document.Response != stream {
+		t.Fatalf("SSE evidence must remain a valid JSON document: %s (%v)", rawCall, err)
+	}
 	var material int64
 	if err := deps.DB.QueryRow("SELECT id FROM materials WHERE class_id=1 LIMIT 1").Scan(&material); err != nil {
 		t.Fatal(err)

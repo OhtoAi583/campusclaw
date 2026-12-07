@@ -9,10 +9,11 @@ const output = path.join(root, 'reports/recording');
 
 (async () => {
   await fs.mkdir(output, { recursive: true });
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_EXECUTABLE || undefined });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 },
     recordVideo: { dir: output, size: { width: 1440, height: 1000 } }, locale: 'zh-CN' });
   const page = await context.newPage();
+  page.setDefaultTimeout(20000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const started = Date.now();
@@ -86,7 +87,7 @@ const output = path.join(root, 'reports/recording');
     let job;
     for (let attempt = 0; attempt < 35; attempt++) {
       job = await (await context.request.get(base + '/api/jobs/' + submission.job_id)).json();
-      if (job.status === 'done' || job.status === 'failed') break;
+      if (job.status === 'succeeded' || job.status === 'failed') break;
       await page.waitForTimeout(1000);
     }
     evidence.steps.push({ ui: 'student submit', http_status: 202, job_status: job.status });

@@ -301,9 +301,18 @@ nginx -c "$PWD/deploy/nginx.local.conf" -p "$PWD/"
 ## 测试
 
 ```bash
-cd backend && go test ./...        # 单元测试（见下表）
-cd frontend && npm run build       # TypeScript 类型检查 + 构建
+make tools
+export TEST_MYSQL_DSN='root@tcp(127.0.0.1:3306)/?parseTime=true'
+make check              # gofmt / vet / race / 真实 MySQL / 覆盖率 / 前端构建
+make check-security     # 密钥扫描 / Go 可达漏洞 / npm audit / 越权反例
+make check-performance  # 提交、查询、检索的 1/5/20 并发测量
 ```
+
+测试账号须可创建和删除测试数据库；每个用例只清理其随机命名的临时库。
+未提供数据库时验收命令直接失败，不把跳过的集成测试当作通过。
+最终六节报告见 [report.md](report.md)，审查与原始证据索引见 [reports/](reports/)。
+本机独立演示：`python3 scripts/local-demo.py up --build --monitoring`，访问
+`http://127.0.0.1:18088`；演示口令仅适用于此本机环境，不能用于公网部署。
 
 | 包 | 覆盖内容 |
 | --- | --- |
@@ -317,7 +326,7 @@ cd frontend && npm run build       # TypeScript 类型检查 + 构建
 | `internal/answer` | 提示词只带证据、摘录式回答带 `[n]`、无依据文案 |
 | `internal/llm`（流式） | SSE chunk 逐帧解析、[DONE] 终结、网关错误状态与流内 error |
 | `internal/assignments` | 首行分数解析（正常/缺行/越界/零满分）、失败保留原文 |
-| `internal/jobs` | `TerminalError` 不可重试的包装识别；真实 MySQL 集成测试（env `JOBS_TEST_DSN`）覆盖入队幂等、租约-重试-失败状态机 |
+| `internal/jobs` | `TerminalError` 不可重试的包装识别；真实 MySQL 集成测试（env `TEST_MYSQL_DSN`）覆盖入队幂等、租约-重试-失败状态机 |
 | `internal/search`（RRF） | 双路命中升位、单路保留、去重、空输入 |
 | `internal/server` | SKILL.md 元信息解析（frontmatter / 标题 / 文件名回退）、id 规整、模板占位符校验 |
 
